@@ -1,5 +1,26 @@
 # Changelog
 
+<!-- Keep this "Unreleased" section at the top and add an entry here for
+     every user-facing change as it's made, so the next release's notes are
+     already written. At release time, rename this heading to the version. -->
+
+## Unreleased
+
+- **Fixed the plotter's per-channel colour swatch rendering as a broken
+  box.** The little colour picker beside each channel in the plotter legend
+  was being forced to the wrong size by a CSS rule and showed up malformed;
+  it now renders as a proper small swatch you can click to recolour the
+  channel.
+- **Plotter threshold alerts can now fire on a downward crossing too.** Each
+  threshold level in the plotter's "Levels" panel gained a comparator you
+  pick — `>` (beep when the value rises above the level, the previous
+  behaviour) or `<` (beep when it falls below) — so you can alert on a value
+  dropping too low, not only rising too high.
+- **Fixed the monitor's right-hand tool icons overlapping on a short
+  window.** When the window wasn't tall enough to fit every feature-rail
+  icon, the buttons were squeezed until their icons overlapped; the rail now
+  keeps each icon at full size and scrolls when there are more than fit.
+
 ## v0.1.11 — 2026-07-23
 
 - **Chart MQTT payload fields with one click.** With an MQTT tab set as the

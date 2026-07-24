@@ -853,10 +853,19 @@ body,
   padding: 8px 6px;
   border-left: 1px solid var(--border);
   flex: none;
+  /* When the window is short there are more icons than fit; scroll them
+     instead of letting the column squeeze each button below its size until
+     the icons overlap. min-height:0 lets this flex child actually shrink so
+     overflow-y takes effect rather than the rail growing past the pane. */
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 
 .feature-rail-spacer {
   flex: 1;
+  /* Collapses first when space runs low, so the buttons keep their size. */
+  min-height: 0;
 }
 
 .feature-rail button {
@@ -864,6 +873,9 @@ body,
   display: flex;
   align-items: center;
   justify-content: center;
+  /* flex:none so a cramped column never shrinks a button below 32px and
+     makes its icon overlap the next one. */
+  flex: none;
   width: 32px;
   height: 32px;
   padding: 0;
@@ -2415,6 +2427,11 @@ input[type='checkbox']:disabled {
   font-size: 12px;
 }
 
+.threshold-comparator {
+  flex: none;
+  width: 52px;
+}
+
 .plot-stats {
   display: flex;
   flex-wrap: wrap;
@@ -3729,7 +3746,11 @@ input[type='checkbox']:disabled {
   cursor: pointer;
 }
 
-.plot-channel-toggle input {
+/* Only the checkbox wants auto width here — the colour <input> below sizes
+   itself via .plot-channel-color, and letting this rule force `width: auto`
+   on it (higher specificity than the class) left the swatch at native width
+   squeezed to 14px tall, rendering as a broken-looking box. */
+.plot-channel-toggle input[type='checkbox'] {
   margin: 0;
   width: auto;
 }
@@ -3737,9 +3758,10 @@ input[type='checkbox']:disabled {
 /* Native colour picker styled down to a small swatch — clicking it opens
    the OS colour dialog to recolour that channel. */
 .plot-channel-color {
-  width: 16px;
-  height: 14px;
+  width: 20px;
+  height: 18px;
   padding: 0;
+  margin: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: none;

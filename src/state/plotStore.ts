@@ -49,12 +49,18 @@ export interface Extractor {
   enabled: boolean
 }
 
-/** Horizontal alert level drawn over the chart; crossing it upward beeps. */
+export type ThresholdComparator = 'above' | 'below'
+
+/** Horizontal alert level drawn over the chart; beeps when the channel
+ * crosses it in the chosen direction (`above` = crosses upward past the
+ * level, `below` = crosses downward past it). `comparator` is optional so
+ * thresholds saved before it existed still load — treated as `above`. */
 export interface ThresholdLine {
   id: string
   enabled: boolean
   channel: string
   value: number
+  comparator?: ThresholdComparator
 }
 
 /** A single JSON field, picked from one MQTT topic's payload, watched for
@@ -296,6 +302,7 @@ export const usePlotStore = create<PlotState>((set, get) => ({
           enabled: true,
           channel: state.channelOrder[0] ?? '',
           value: 0,
+          comparator: 'above',
         },
       ],
     })),

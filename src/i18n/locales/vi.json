@@ -782,6 +782,7 @@
     "addMathChannel": "Thêm kênh toán",
     "channelToWatch": "Kênh cần theo dõi",
     "channelPlaceholder": "Kênh…",
+    "comparatorTitle": "Cảnh báo khi giá trị vượt lên trên (>) hoặc xuống dưới (<) mức",
     "alertLevel": "Mức cảnh báo",
     "removeThreshold": "Xóa ngưỡng",
     "addLevel": "Thêm ngưỡng",

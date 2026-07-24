@@ -787,6 +787,7 @@
     "addMathChannel": "Add math channel",
     "channelToWatch": "Channel to watch",
     "channelPlaceholder": "Channel…",
+    "comparatorTitle": "Alert when the value rises above (>) or falls below (<) the level",
     "alertLevel": "Alert level",
     "removeThreshold": "Remove threshold",
     "addLevel": "Add level",

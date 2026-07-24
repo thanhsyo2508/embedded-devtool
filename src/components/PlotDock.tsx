@@ -4,7 +4,7 @@ import 'uplot/dist/uPlot.min.css'
 import { save } from '@tauri-apps/plugin-dialog'
 import { invoke } from '@tauri-apps/api/core'
 import { useTranslation } from 'react-i18next'
-import { usePlotStore, type ChartType } from '../state/plotStore'
+import { usePlotStore, type ChartType, type ThresholdComparator } from '../state/plotStore'
 import { useTabsStore } from '../state/tabsStore'
 import { useToastStore } from '../state/toastStore'
 import { computeSpectrum, type FftWindow } from '../lib/fft'
@@ -302,17 +302,19 @@ export function PlotDock() {
   // Threshold crossing alert: compares each threshold's channel-latest
   // sample against its state on the previous data tick (NOT the previous
   // sample — ingest appends whole line batches per tick, so sample-vs-
-  // sample comparison would miss crossings that happen mid-batch).
-  const wasAboveRef = useRef<Record<string, boolean>>({})
+  // sample comparison would miss crossings that happen mid-batch). The
+  // comparator picks the direction of the crossing that fires: `above`
+  // beeps when the value rises past the level, `below` when it falls past.
+  const triggeredRef = useRef<Record<string, boolean>>({})
   useEffect(() => {
     for (const t of thresholds) {
       if (!t.enabled || !Number.isFinite(t.value)) continue
       const arr = displayData[t.channel]
       const last = arr && arr.length > 0 ? arr[arr.length - 1] : null
       if (last === null || last === undefined) continue
-      const above = last > t.value
-      if (wasAboveRef.current[t.id] === false && above) playBeep()
-      wasAboveRef.current[t.id] = above
+      const inAlert = (t.comparator ?? 'above') === 'below' ? last < t.value : last > t.value
+      if (triggeredRef.current[t.id] === false && inAlert) playBeep()
+      triggeredRef.current[t.id] = inAlert
     }
   }, [displayData, thresholds])
 
@@ -936,7 +938,17 @@ export function PlotDock() {
                   </option>
                 ))}
               </select>
-              <span>&gt;</span>
+              <select
+                className="threshold-comparator"
+                value={th.comparator ?? 'above'}
+                title={t('plot.comparatorTitle')}
+                onChange={(e) =>
+                  updateThreshold(th.id, { comparator: e.target.value as ThresholdComparator })
+                }
+              >
+                <option value="above">&gt;</option>
+                <option value="below">&lt;</option>
+              </select>
               <input
                 type="number"
                 title={t('plot.alertLevel')}
