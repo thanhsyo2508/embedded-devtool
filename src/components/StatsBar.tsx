@@ -24,6 +24,12 @@ export function StatsBar({ tab }: { tab: TabState }) {
   const { t } = useTranslation()
   const [stats, setStats] = useState({ bytesPerSec: 0, linesPerSec: 0, uptimeMs: 0 })
   const prevRef = useRef({ bytes: tab.totalBytesReceived, lines: tab.totalLinesReceived })
+  // Always holds the latest tab, read from inside the interval below instead
+  // of from the effect's closure — see why in the effect's comment.
+  const tabRef = useRef(tab)
+  useEffect(() => {
+    tabRef.current = tab
+  }, [tab])
 
   // Average / min / max gap between consecutive lines over the recent window,
   // for spotting jitter or a stalled cadence in a periodic stream.
@@ -43,21 +49,38 @@ export function StatsBar({ tab }: { tab: TabState }) {
       n++
     }
     if (n === 0) return null
-    return { avg: Math.round(sum / n), min: min === Infinity ? 0 : min, max }
+    return {
+      avg: Math.round(sum / n),
+      min: Math.round(min === Infinity ? 0 : min),
+      max: Math.round(max),
+    }
   }, [tab.lines])
 
+  // Deliberately keyed on tab.id only, NOT on totalBytesReceived/
+  // totalLinesReceived — those change on every incoming data batch, and if
+  // they were dependencies here the interval would get torn down and
+  // recreated before its own 1000ms ever elapses on any reasonably busy
+  // stream, so bytesPerSec/linesPerSec/uptime would freeze at 0 forever.
+  // The interval instead reads the latest tab from tabRef each tick, so one
+  // long-lived timer (recreated only when switching to a different tab id)
+  // is all that's needed.
   useEffect(() => {
+    prevRef.current = {
+      bytes: tabRef.current.totalBytesReceived,
+      lines: tabRef.current.totalLinesReceived,
+    }
     const interval = setInterval(() => {
+      const current = tabRef.current
       const prev = prevRef.current
       setStats({
-        bytesPerSec: tab.totalBytesReceived - prev.bytes,
-        linesPerSec: tab.totalLinesReceived - prev.lines,
-        uptimeMs: Date.now() - tab.connectedAtMs,
+        bytesPerSec: current.totalBytesReceived - prev.bytes,
+        linesPerSec: current.totalLinesReceived - prev.lines,
+        uptimeMs: Date.now() - current.connectedAtMs,
       })
-      prevRef.current = { bytes: tab.totalBytesReceived, lines: tab.totalLinesReceived }
+      prevRef.current = { bytes: current.totalBytesReceived, lines: current.totalLinesReceived }
     }, 1000)
     return () => clearInterval(interval)
-  }, [tab.totalBytesReceived, tab.totalLinesReceived, tab.connectedAtMs])
+  }, [tab.id])
 
   return (
     <div className="stats-bar">

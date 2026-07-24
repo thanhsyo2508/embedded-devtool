@@ -6,6 +6,12 @@
 
 ## Unreleased
 
+- **Fixed the stats bar's bytes/s, lines/s, and uptime freezing at 0 after
+  a while.** On a busy stream, the timer that refreshes those numbers was
+  being torn down and restarted every time new data arrived — often faster
+  than its own 1-second interval could ever complete — so it eventually
+  never got the chance to fire. Also cleaned up the inter-line gap readout
+  showing an unrounded decimal (e.g. `1021.399999976…ms`).
 - **Silence alert for a hung device.** Each monitor tab gained a "silence
   alert (s)" field — set a number of seconds and the app beeps and shows a
   warning if no data arrives from that connection for that long, so you
