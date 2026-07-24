@@ -27,6 +27,8 @@ function makeTab(
     filters: [],
     colorRules: [],
     eventCounters: [],
+    silenceAlertSec: 0,
+    lastDataAtMs: null,
     bookmarks: [],
     totalBytesReceived: 0,
     totalLinesReceived: 0,

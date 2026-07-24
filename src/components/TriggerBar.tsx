@@ -2,6 +2,7 @@ import { save } from '@tauri-apps/plugin-dialog'
 import { useTranslation } from 'react-i18next'
 import { useTabsStore, type TabState, type TriggerActionType } from '../state/tabsStore'
 import { useTriggerPresetsStore } from '../state/triggerPresetsStore'
+import { RegexPreview } from './RegexPreview'
 import { FolderIcon, PlusIcon, TrashIcon } from './icons'
 import { LibraryRow } from './LibraryRow'
 
@@ -47,6 +48,7 @@ export function TriggerBar({ tab }: { tab: TabState }) {
             value={trigger.pattern}
             onChange={(e) => updateTrigger(tab.id, trigger.id, { pattern: e.target.value })}
           />
+          <RegexPreview pattern={trigger.pattern} lines={tab.lines} />
           <select
             value={trigger.action.type}
             onChange={(e) =>
@@ -132,6 +134,18 @@ export function TriggerBar({ tab }: { tab: TabState }) {
             </>
           )}
 
+          <input
+            type="number"
+            className="trigger-cooldown"
+            min={0}
+            step={100}
+            value={trigger.cooldownMs ?? 0}
+            title={t('triggerBar.cooldownTitle')}
+            placeholder={t('triggerBar.cooldownPlaceholder')}
+            onChange={(e) =>
+              updateTrigger(tab.id, trigger.id, { cooldownMs: Math.max(0, Number(e.target.value)) })
+            }
+          />
           <button
             type="button"
             className="icon-button"

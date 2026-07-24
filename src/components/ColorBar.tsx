@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { useTabsStore, type TabState } from '../state/tabsStore'
+import { RegexPreview } from './RegexPreview'
 import { PlusIcon, TrashIcon } from './icons'
 
 /** Validates a rule's pattern the same way the compiler does, so a bad
@@ -47,6 +48,7 @@ export function ColorBar({ tab }: { tab: TabState }) {
             placeholder={t('filterBar.regexPlaceholder')}
             onChange={(e) => updateColorRule(tab.id, rule.id, { pattern: e.target.value })}
           />
+          <RegexPreview pattern={rule.pattern} lines={tab.lines} />
           <button
             type="button"
             className="icon-button"

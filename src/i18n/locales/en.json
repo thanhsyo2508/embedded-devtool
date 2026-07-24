@@ -401,6 +401,9 @@
     "collapseRepeats": "Collapse",
     "collapseRepeatsTitle": "Fold consecutive identical lines into one with a repeat count",
     "repeatCount": "repeated {{count}} times",
+    "silenceAlert": "Silence alert (s)",
+    "silenceAlertTitle": "Beep and warn if no data arrives for this many seconds (0 = off)",
+    "silenceAlertToast": "{{label}}: no data for {{sec}}s",
     "lineCount": "{{count}} lines",
     "disconnected": "Disconnected",
     "toggleBookmark": "Toggle bookmark",
@@ -487,6 +490,10 @@
     "include": "Include",
     "exclude": "Exclude",
     "lineCount": "{{visible}} / {{total}} lines"
+  },
+  "regexPreview": {
+    "title": "{{count}} matching line(s) in the buffer — click to preview",
+    "invalid": "Invalid regex"
   },
   "colorBar": {
     "hint": "Tint log lines matching a pattern. The first matching rule wins, and overrides the automatic level colour.",
@@ -1068,6 +1075,8 @@
     "webhookUrlPlaceholder": "https://… (POST URL)",
     "webhookBodyPlaceholder": "JSON body (optional)",
     "webhookBodyTitle": "Optional JSON body. Use {{line}} and {{pattern}} as placeholders; leave empty to send { line, pattern }.",
+    "cooldownPlaceholder": "cooldown ms",
+    "cooldownTitle": "Minimum gap in milliseconds between firings (0 = fire on every match)",
     "removeTrigger": "Remove trigger",
     "addTrigger": "Add trigger"
   },

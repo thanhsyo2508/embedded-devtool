@@ -19,6 +19,7 @@ import {
   BookmarkIcon,
   ChartIcon,
   ChipIcon,
+  ClockIcon,
   CodeIcon,
   DiskIcon,
   FilterIcon,
@@ -103,6 +104,7 @@ const TIMESTAMP_MODES: TimestampMode[] = ['delta', 'abs', 'off']
 export function MonitorView({ tab }: { tab: TabState }) {
   const { t } = useTranslation()
   const setViewMode = useTabsStore((s) => s.setViewMode)
+  const setSilenceAlertSec = useTabsStore((s) => s.setSilenceAlertSec)
   const setTimestampMode = useTabsStore((s) => s.setTimestampMode)
   const toggleLogging = useTabsStore((s) => s.toggleLogging)
   const clearLines = useTabsStore((s) => s.clearLines)
@@ -458,6 +460,19 @@ export function MonitorView({ tab }: { tab: TabState }) {
         >
           {t('monitor.collapseRepeats')}
         </button>
+        <label
+          className={`silence-alert-field ${tab.silenceAlertSec > 0 ? 'on' : ''}`}
+          title={t('monitor.silenceAlertTitle')}
+        >
+          <ClockIcon />
+          <input
+            type="number"
+            min={0}
+            value={tab.silenceAlertSec}
+            aria-label={t('monitor.silenceAlert')}
+            onChange={(e) => setSilenceAlertSec(tab.id, Math.max(0, Number(e.target.value)))}
+          />
+        </label>
         <button type="button" className={paused ? 'on' : ''} onClick={() => togglePause(tab.id)}>
           {paused
             ? pendingCount > 0

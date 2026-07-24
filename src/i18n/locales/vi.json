@@ -398,6 +398,9 @@
     "collapseRepeats": "Gộp lặp",
     "collapseRepeatsTitle": "Gộp các dòng giống hệt liên tiếp thành 1 dòng kèm số lần lặp",
     "repeatCount": "lặp lại {{count}} lần",
+    "silenceAlert": "Cảnh báo im lặng (s)",
+    "silenceAlertTitle": "Kêu bíp và cảnh báo nếu không có dữ liệu trong bấy nhiêu giây (0 = tắt)",
+    "silenceAlertToast": "{{label}}: không có dữ liệu {{sec}}s",
     "lineCount": "{{count}} dòng",
     "disconnected": "Đã ngắt kết nối",
     "toggleBookmark": "Bật/tắt đánh dấu",
@@ -484,6 +487,10 @@
     "include": "Gồm",
     "exclude": "Loại trừ",
     "lineCount": "{{visible}} / {{total}} dòng"
+  },
+  "regexPreview": {
+    "title": "{{count}} dòng khớp trong buffer — bấm để xem thử",
+    "invalid": "Regex không hợp lệ"
   },
   "colorBar": {
     "hint": "Tô màu các dòng log khớp mẫu. Luật khớp đầu tiên được áp dụng, và ghi đè màu tự động theo mức log.",
@@ -1061,6 +1068,8 @@
     "webhookUrlPlaceholder": "https://… (URL POST)",
     "webhookBodyPlaceholder": "Nội dung JSON (tùy chọn)",
     "webhookBodyTitle": "Nội dung JSON tùy chọn. Dùng {{line}} và {{pattern}} làm biến thay thế; để trống sẽ gửi { line, pattern }.",
+    "cooldownPlaceholder": "cooldown ms",
+    "cooldownTitle": "Khoảng cách tối thiểu (ms) giữa các lần kích hoạt (0 = kích hoạt mỗi lần khớp)",
     "removeTrigger": "Xóa trigger",
     "addTrigger": "Thêm trigger"
   },

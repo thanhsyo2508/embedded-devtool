@@ -48,6 +48,7 @@ import {
 import { ModbusFrameAssembler } from '../lib/modbusFrameAssembler'
 import { parseTcpResponseFrame, rtuToTcp } from '../lib/modbusTcp'
 import { playBeep } from '../lib/beep'
+import { useToastStore } from './toastStore'
 import { invoke } from '@tauri-apps/api/core'
 import {
   onScriptAlert,
@@ -132,6 +133,11 @@ export interface TriggerRule {
   pattern: string
   enabled: boolean
   action: TriggerAction
+  /** Minimum gap (ms) between firings of this rule — a pattern matching many
+   * lines in a row then only fires once per window, so it doesn't spam beeps
+   * or webhook POSTs. Optional (0 / undefined = fire on every match, the
+   * original behaviour). */
+  cooldownMs?: number
 }
 
 export interface MacroStep {
@@ -314,6 +320,14 @@ export interface TabState {
   filters: FilterRule[]
   colorRules: ColorRule[]
   eventCounters: EventCounter[]
+  /** Beep + toast if no data arrives for this many seconds (0 = off) —
+   * catches a device that hung, crashed, or stopped reporting. */
+  silenceAlertSec: number
+  /** Wall-clock ms (Date.now) when data was last received — the silence
+   * detector's reference. Updated on any incoming bytes (not only complete
+   * lines), so a device that goes fully quiet is caught. null until the
+   * first data arrives. */
+  lastDataAtMs: number | null
   bookmarks: number[]
   /** Cumulative counters for the stats panel — unlike `lines`, these never
    * shrink when the buffer is trimmed to `maxLinesPerTab`. */
@@ -375,6 +389,8 @@ interface TabsStore {
   ) => Promise<void>
   toggleLogging: (id: string) => Promise<void>
   flushStaleTabs: () => void
+  setSilenceAlertSec: (id: string, sec: number) => void
+  tickSilenceAlerts: () => void
   clearLines: (id: string) => void
   togglePause: (id: string) => void
   addFilter: (id: string, mode: FilterMode) => void
@@ -411,7 +427,9 @@ interface TabsStore {
   updateTrigger: (
     id: string,
     triggerId: string,
-    patch: Partial<Pick<TriggerRule, 'pattern' | 'enabled'>> & { action?: Partial<TriggerAction> },
+    patch: Partial<Pick<TriggerRule, 'pattern' | 'enabled' | 'cooldownMs'>> & {
+      action?: Partial<TriggerAction>
+    },
   ) => void
   toggleTriggerEnabled: (id: string, triggerId: string) => void
   setTriggers: (id: string, triggers: TriggerRule[]) => void
@@ -568,6 +586,7 @@ function appendBytesToTab(
     totalBytesReceived: tab.totalBytesReceived + incoming.length,
     totalLinesReceived: tab.totalLinesReceived + newLines.length,
     errorCount: tab.errorCount + newLines.filter((l) => l.level === 'error').length,
+    lastDataAtMs: incoming.length > 0 ? Date.now() : tab.lastDataAtMs,
   }
 }
 
@@ -691,9 +710,26 @@ async function dispatchTriggerAction(
   }
 }
 
+// Last-fired timestamp per trigger rule id, for enforcing `cooldownMs`.
+// Module-level (not zustand state) — ephemeral rate-limiting bookkeeping,
+// not user-facing data, same rationale as the Modbus runtime map below.
+const triggerLastFired = new Map<string, number>()
+
+// Per-tab silence-detector bookkeeping (ephemeral): whether the current
+// silence has already alerted, and the lastDataAtMs value seen last tick so
+// resumed data can re-arm the alert.
+const silenceState = new Map<string, { alerted: boolean; seenAtMs: number | null }>()
+
 async function runTriggers(tab: TabState, lines: LogLine[], get: () => TabsStore): Promise<void> {
   const matches = matchTriggers(tab.triggers, lines)
+  const now = Date.now()
   for (const { rule, line } of matches) {
+    const cooldown = rule.cooldownMs ?? 0
+    if (cooldown > 0) {
+      const last = triggerLastFired.get(rule.id) ?? 0
+      if (now - last < cooldown) continue
+      triggerLastFired.set(rule.id, now)
+    }
     try {
       await dispatchTriggerAction(tab.id, rule.action, rule.pattern, line, get)
     } catch {
@@ -878,6 +914,7 @@ export const useTabsStore = create<TabsStore>((set, get) => ({
 
     setInterval(() => get().flushStaleTabs(), 200)
     setInterval(() => get().tickModbusPolls(), 200)
+    setInterval(() => get().tickSilenceAlerts(), 1000)
 
     // Shared by onSerialData/onNetworkData below — a tab's id is all either
     // event source is keyed by, so incoming bytes are handled identically
@@ -1036,6 +1073,8 @@ export const useTabsStore = create<TabsStore>((set, get) => ({
       filters: [],
       colorRules: [],
       eventCounters: [],
+      silenceAlertSec: 0,
+      lastDataAtMs: null,
       bookmarks: [],
       totalBytesReceived: 0,
       totalLinesReceived: 0,
@@ -1379,6 +1418,42 @@ export const useTabsStore = create<TabsStore>((set, get) => ({
       })
       return changed ? { tabs } : {}
     })
+  },
+
+  setSilenceAlertSec: (id, sec) =>
+    set((state) => ({
+      tabs: state.tabs.map((tab) =>
+        tab.id === id ? { ...tab, silenceAlertSec: Math.max(0, sec) } : tab,
+      ),
+    })),
+
+  tickSilenceAlerts: () => {
+    const now = Date.now()
+    for (const tab of get().tabs) {
+      if (tab.status !== 'open' || tab.silenceAlertSec <= 0) {
+        silenceState.delete(tab.id)
+        continue
+      }
+      const st = silenceState.get(tab.id) ?? { alerted: false, seenAtMs: tab.lastDataAtMs }
+      // Data arrived since the last check → re-arm so the next silence fires.
+      if (tab.lastDataAtMs !== st.seenAtMs) {
+        st.alerted = false
+        st.seenAtMs = tab.lastDataAtMs
+      }
+      const ref = tab.lastDataAtMs ?? tab.connectedAtMs
+      if (!st.alerted && now - ref >= tab.silenceAlertSec * 1000) {
+        st.alerted = true
+        playBeep()
+        useToastStore.getState().addToast(
+          'error',
+          i18n.t('monitor.silenceAlertToast', {
+            label: tab.connectionLabel,
+            sec: tab.silenceAlertSec,
+          }),
+        )
+      }
+      silenceState.set(tab.id, st)
+    }
   },
 
   clearLines: (id) =>

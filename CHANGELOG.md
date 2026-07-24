@@ -6,6 +6,17 @@
 
 ## Unreleased
 
+- **Silence alert for a hung device.** Each monitor tab gained a "silence
+  alert (s)" field — set a number of seconds and the app beeps and shows a
+  warning if no data arrives from that connection for that long, so you
+  notice a device that crashed, hung, or stopped reporting. 0 = off.
+- **Regex match preview.** When writing a filter, colour rule, trigger, or
+  event-counter pattern, a small count now shows how many lines in the
+  current buffer match — click it to preview the first matching lines — so
+  you can tune the pattern against real data before relying on it.
+- **Trigger cooldown.** Each trigger gained a cooldown (ms) field: a pattern
+  that matches many lines in a row now fires at most once per window instead
+  of on every line, so it doesn't spam beeps or webhook POSTs.
 - **Fixed the plotter's per-channel colour swatch rendering as a broken
   box.** The little colour picker beside each channel in the plotter legend
   was being forced to the wrong size by a CSS rule and showed up malformed;
