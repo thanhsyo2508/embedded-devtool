@@ -408,7 +408,10 @@ impl PortManager {
         if !matches!(mp.state, PortState::Open) {
             return Err(format!("port id '{id}' is not open"));
         }
-        let is_usb_jtag_serial = mp.usb_id.as_ref().is_some_and(|u| u.pid == USB_SERIAL_JTAG_PID);
+        let is_usb_jtag_serial = mp
+            .usb_id
+            .as_ref()
+            .is_some_and(|u| u.pid == USB_SERIAL_JTAG_PID);
         mp.stream
             .hard_reset(is_usb_jtag_serial)
             .map_err(|e| e.to_string())
