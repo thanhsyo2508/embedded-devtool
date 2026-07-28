@@ -516,6 +516,14 @@ fn set_serial_rts(
     manager.set_rts(&id, level)
 }
 
+/// One-click hard reset (back to running firmware, not the bootloader) —
+/// see `PortManager::reset` for why this needs to pick a strategy per-board
+/// rather than just pulsing RTS.
+#[tauri::command]
+fn reset_serial_port(manager: tauri::State<Arc<PortManager>>, id: String) -> Result<(), String> {
+    manager.reset(&id)
+}
+
 /// Holds the OS-level sleep/display-off inhibitor while "keep screen awake"
 /// is enabled in settings; dropping the guard (setting this back to `None`)
 /// releases it.
@@ -2404,6 +2412,7 @@ pub fn run() {
             is_serial_logging,
             set_serial_dtr,
             set_serial_rts,
+            reset_serial_port,
             read_serial_signals,
             set_keep_awake,
             detect_esp32_chip,

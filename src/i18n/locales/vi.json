@@ -1038,6 +1038,8 @@
     "rtsAutoTitle": "Được điều khiển tự động bởi chế độ bán song công RS485",
     "rtsManualTitle": "Request To Send (có thể ghi — bấm để bật/tắt)",
     "rtsError": "Không thể đặt RTS: {{message}}",
+    "rstTitle": "Reset board (phát xung DTR/RTS theo mạch auto-reset kinh điển)",
+    "rstError": "Không thể reset board: {{message}}",
     "ctsTitle": "Clear To Send",
     "dsrTitle": "Data Set Ready",
     "riTitle": "Ring Indicator",

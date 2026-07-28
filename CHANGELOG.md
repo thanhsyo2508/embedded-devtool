@@ -6,6 +6,17 @@
 
 ## Unreleased
 
+- **Added a working one-click board reset (RST) to the serial monitor's
+  signal bar.** The existing DTR/RTS toggle buttons are plain on/off
+  switches, so whether a click actually reset the board depended on which
+  state the line already happened to be in — often a no-op. The new RST
+  button (visually distinct from RTS now, too — they read as near-identical
+  at a glance) asks the backend to drive the correct reset sequence for
+  whichever board is actually connected: a single RTS pulse for boards
+  behind a classic USB-UART bridge (CP2102/CH340/FTDI), or the different
+  DTR/RTS dance native USB-Serial-JTAG boards need (ESP32-S2/S3/C3/C6
+  connected via their built-in USB port, no bridge chip) — picked
+  automatically from the port's USB PID.
 - **Fixed the stats bar's bytes/s, lines/s, and uptime freezing at 0 after
   a while.** On a busy stream, the timer that refreshes those numbers was
   being torn down and restarted every time new data arrived — often faster

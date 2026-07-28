@@ -256,6 +256,31 @@ impl SerialStream {
         }
     }
 
+    /// Resets the target back to running its firmware (not the bootloader).
+    /// Boards behind a classic USB-UART bridge (CP2102/CH340/FTDI) reset via
+    /// a transistor circuit wired to RTS, triggered by a single RTS pulse.
+    /// Native USB-Serial-JTAG boards (ESP32-S2/S3/C3/C6 connected via their
+    /// built-in USB peripheral instead of a bridge chip) have no such
+    /// transistor circuit — the ROM watches the DTR/RTS control-line-state
+    /// itself and needs this specific dance instead, ported from espflash's
+    /// `reset_after_flash` (the sequence Espressif's own tooling uses).
+    pub fn hard_reset(&mut self, is_usb_jtag_serial: bool) -> io::Result<()> {
+        if is_usb_jtag_serial {
+            self.set_dtr(false)?;
+            thread::sleep(Duration::from_millis(100));
+            self.set_rts(true)?;
+            self.set_dtr(false)?;
+            self.set_rts(true)?;
+            thread::sleep(Duration::from_millis(100));
+            self.set_rts(false)?;
+        } else {
+            self.set_rts(true)?;
+            thread::sleep(Duration::from_millis(100));
+            self.set_rts(false)?;
+        }
+        Ok(())
+    }
+
     pub fn read_signals(&mut self) -> io::Result<SignalState> {
         match self.port.as_mut() {
             Some(port) => Ok(SignalState {

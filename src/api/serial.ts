@@ -86,6 +86,13 @@ export function setSerialRts(id: string, level: boolean): Promise<void> {
   return invoke('set_serial_rts', { id, level })
 }
 
+/** One-click hard reset (back to running firmware) — picks the right
+ * DTR/RTS strategy for the connected board (classic UART-bridge vs native
+ * USB-Serial-JTAG) on the Rust side, since only it knows the port's PID. */
+export function resetSerialPort(id: string): Promise<void> {
+  return invoke('reset_serial_port', { id })
+}
+
 export function readSerialSignals(id: string): Promise<SignalState> {
   return invoke('read_serial_signals', { id })
 }

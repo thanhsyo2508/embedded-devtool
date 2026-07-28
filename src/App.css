@@ -725,6 +725,18 @@ body,
   background: color-mix(in srgb, var(--ok) 12%, transparent);
 }
 
+/* Deliberately distinct from DTR/RTS (a momentary action, not a level
+   toggle) — RTS/RST read as near-identical at a glance in small monospace
+   type otherwise. */
+.signal-reset {
+  border-color: color-mix(in srgb, var(--err) 55%, var(--border));
+  color: var(--err);
+}
+
+.signal-reset:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--err) 12%, transparent);
+}
+
 .signal-divider {
   width: 1px;
   height: 16px;

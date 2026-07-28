@@ -1045,6 +1045,8 @@
     "rtsAutoTitle": "Controlled automatically by RS485 half-duplex mode",
     "rtsManualTitle": "Request To Send (writable — click to toggle)",
     "rtsError": "Could not set RTS: {{message}}",
+    "rstTitle": "Reset the board (pulses DTR/RTS via the classic auto-reset circuit)",
+    "rstError": "Could not reset the board: {{message}}",
     "ctsTitle": "Clear To Send",
     "dsrTitle": "Data Set Ready",
     "riTitle": "Ring Indicator",

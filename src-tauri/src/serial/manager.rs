@@ -203,6 +203,11 @@ struct UsbId {
     serial_number: Option<String>,
 }
 
+/// Espressif's native USB-Serial-JTAG peripheral (ESP32-S2/S3/C3/C6 wired
+/// directly to their built-in USB port, no separate bridge chip) always
+/// enumerates with this PID — see `SerialStream::hard_reset`.
+const USB_SERIAL_JTAG_PID: u16 = 0x1001;
+
 fn usb_id_of(info: &serialport::SerialPortInfo) -> Option<UsbId> {
     match &info.port_type {
         serialport::SerialPortType::UsbPort(usb) => Some(UsbId {
@@ -390,6 +395,23 @@ impl PortManager {
             return Err(format!("port id '{id}' is not open"));
         }
         mp.stream.set_rts(level).map_err(|e| e.to_string())
+    }
+
+    /// See `SerialStream::hard_reset` — picks the reset strategy from the
+    /// port's own USB PID rather than making the caller know which kind of
+    /// board is on the other end.
+    pub fn reset(&self, id: &str) -> Result<(), String> {
+        let port = self
+            .get(id)
+            .ok_or_else(|| format!("port id '{id}' not found"))?;
+        let mut mp = port.lock().unwrap();
+        if !matches!(mp.state, PortState::Open) {
+            return Err(format!("port id '{id}' is not open"));
+        }
+        let is_usb_jtag_serial = mp.usb_id.as_ref().is_some_and(|u| u.pid == USB_SERIAL_JTAG_PID);
+        mp.stream
+            .hard_reset(is_usb_jtag_serial)
+            .map_err(|e| e.to_string())
     }
 
     pub fn read_signals(&self, id: &str) -> Result<SignalStateDto, String> {

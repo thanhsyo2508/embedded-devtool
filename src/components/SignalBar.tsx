@@ -1,6 +1,12 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { readSerialSignals, setSerialDtr, setSerialRts, type SignalState } from '../api/serial'
+import {
+  readSerialSignals,
+  resetSerialPort,
+  setSerialDtr,
+  setSerialRts,
+  type SignalState,
+} from '../api/serial'
 import { useTabsStore, type TabState } from '../state/tabsStore'
 import { useToastStore } from '../state/toastStore'
 
@@ -15,6 +21,7 @@ export function SignalBar({ tab }: { tab: TabState }) {
   const addToast = useToastStore((s) => s.addToast)
   const [dtr, setDtr] = useState(false)
   const [rts, setRts] = useState(false)
+  const [resetting, setResetting] = useState(false)
   const [reconnecting, setReconnecting] = useState(false)
   const [signals, setSignals] = useState<SignalState | null>(null)
 
@@ -54,6 +61,29 @@ export function SignalBar({ tab }: { tab: TabState }) {
     })
   }
 
+  // DTR/RTS toggling above is a plain sustain-level switch — whether a click
+  // actually resets the board depends on which state the line already
+  // happened to be in (the OS/driver's default on port-open, which the UI
+  // doesn't know), so a single click can silently be a no-op edge. This
+  // button instead asks the backend to drive the correct reset pulse for
+  // whichever board is actually connected — a classic UART-bridge board
+  // (CP2102/CH340/FTDI) resets on a single RTS pulse, but a native
+  // USB-Serial-JTAG board (ESP32-S2/S3/C3/C6 wired directly to their
+  // built-in USB port) needs a different DTR/RTS dance entirely, which only
+  // the Rust side can pick correctly since it knows the port's USB PID.
+  const handleReset = async () => {
+    setResetting(true)
+    try {
+      await resetSerialPort(tab.id)
+      setDtr(false)
+      setRts(false)
+    } catch (err: unknown) {
+      addToast('error', t('signalBar.rstError', { message: String(err) }))
+    } finally {
+      setResetting(false)
+    }
+  }
+
   const handleReconnect = () => {
     setReconnecting(true)
     void reconnectTab(tab.id).finally(() => setReconnecting(false))
@@ -85,6 +115,15 @@ export function SignalBar({ tab }: { tab: TabState }) {
             onClick={toggleRts}
           >
             RTS
+          </button>
+          <button
+            type="button"
+            className="signal-toggle signal-reset"
+            title={rs485Active ? t('signalBar.rtsAutoTitle') : t('signalBar.rstTitle')}
+            disabled={rs485Active || resetting}
+            onClick={() => void handleReset()}
+          >
+            {resetting ? '…' : 'RST'}
           </button>
           <span className="signal-divider" />
           <span
