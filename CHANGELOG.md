@@ -6,6 +6,8 @@
 
 ## Unreleased
 
+## v0.1.12 — 2026-07-28
+
 - **Added a working one-click board reset (RST) to the serial monitor's
   signal bar.** The existing DTR/RTS toggle buttons are plain on/off
   switches, so whether a click actually reset the board depended on which
