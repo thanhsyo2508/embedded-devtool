@@ -6,6 +6,53 @@
 
 ## Unreleased
 
+- **Fixed the FTP client freezing when disconnecting during a download (or
+  text-file open), and fixed reconnecting afterward sometimes failing.** A
+  transfer held its connection's lock for its entire duration, and
+  disconnecting needed that same lock to close the connection — so
+  disconnecting mid-transfer used to block until the whole transfer
+  finished. Disconnecting now signals any in-flight transfer to stop first,
+  so it lets go almost immediately — and does so by sending the FTP
+  protocol's own "abort transfer" command instead of just dropping the
+  connection, so the server doesn't get left thinking a transfer is still
+  running (which could make it refuse the next reconnect attempt,
+  especially on the single-client embedded FTP servers this app mainly
+  targets). Downloads can also now be cancelled directly — a ✕ button on
+  the transfer progress bar and on each download-queue item.
+- **Download multiple FTP files at once.** Ctrl/Cmd-click (toggle one) or
+  Shift-click (range) to multi-select files in the FTP tree, then
+  "Download…" into a destination folder — same-batch name collisions get
+  auto-numbered instead of overwriting each other. Downloads run through a
+  visible queue with per-item progress and speed. A new "Parallel downloads"
+  toggle (off by default) opens a second FTP connection so up to 2 files
+  transfer at once — falls back to one-at-a-time automatically if the
+  server rejects a second connection, which many embedded FTP servers
+  (common on ESP32/ESP8266) do.
+- **Fixed the FTP client hanging when opening non-text files (e.g. video).**
+  Opening any file used to fully download it into memory first, then decide
+  whether it could even be displayed — for a large binary file (especially
+  video) that full download-then-JSON-over-IPC round trip alone was enough
+  to freeze the app. The file browser now decides from the extension alone,
+  before any download starts: images, video, audio, and PDFs stream
+  straight to a local temp file (reusing the same chunked, progress-
+  reporting download the "Download to disk" action already uses) and are
+  previewed natively — video and audio get real seek/scrub, since the
+  webview reads them as a normal local file instead of a fully-buffered
+  blob. Known-always-binary formats (zip, exe, iso, …) skip the download
+  entirely. Text files keep the existing editor, now with a real backend-
+  enforced size limit (20MB) instead of a skippable warning, so an
+  inaccurately-reported or missing file size can no longer cause the same
+  kind of hang. An FTP tab has exactly one control connection (by design,
+  for compatibility with embedded FTP servers that only accept one client),
+  so opening a second file while one is still downloading now clearly shows
+  "waiting for another download to finish" instead of a progress bar stuck
+  at 0% with no explanation. FTP preview downloads now also show a live
+  transfer speed (matching the existing "Download to disk" progress bar,
+  which gained the same). Fixed a bug where disconnecting (not closing) an
+  FTP tab while an image/video/audio/PDF preview was open would delete that
+  preview's temp file while the tab still showed it as open, leaving a
+  broken preview — cleanup now only runs when the tab itself closes.
+
 ## v0.1.12 — 2026-07-28
 
 - **Added a working one-click board reset (RST) to the serial monitor's

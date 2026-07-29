@@ -3356,6 +3356,17 @@ input[type='checkbox']:disabled {
   border-bottom: 1px solid var(--border);
 }
 
+.sftp-tree-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.sftp-tree-header-actions .icon-button.on {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
 .sftp-tree-search {
   flex: none;
   margin: 6px 8px;
@@ -3374,9 +3385,24 @@ input[type='checkbox']:disabled {
 }
 
 .sftp-tree-transfer-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
   font-size: 11px;
   color: var(--text-muted);
   margin-bottom: 4px;
+}
+
+.sftp-tree-transfer-label .icon-button {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+
+.sftp-tree-transfer-label .icon-button svg {
+  width: 10px;
+  height: 10px;
 }
 
 .sftp-tree-transfer-bar {
@@ -3390,6 +3416,88 @@ input[type='checkbox']:disabled {
   height: 100%;
   background: var(--accent);
   transition: width 0.15s ease-out;
+}
+
+.sftp-tree-selection-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  font-size: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.sftp-tree-selection-bar > span {
+  flex: 1;
+  color: var(--text-muted);
+}
+
+.sftp-tree-selection-bar .icon-button.text-toggle {
+  width: auto;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+
+.sftp-tree-queue {
+  flex: none;
+  max-height: 160px;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--border);
+}
+
+.sftp-tree-queue-item {
+  padding: 5px 8px;
+  font-size: 11.5px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+
+.sftp-tree-queue-item:last-child {
+  border-bottom: none;
+}
+
+.sftp-tree-queue-item-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sftp-tree-queue-item-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sftp-tree-queue-item-row .icon-button {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+
+.sftp-tree-queue-item-row .icon-button svg {
+  width: 10px;
+  height: 10px;
+}
+
+.sftp-tree-queue-item .sftp-tree-transfer-bar {
+  margin: 4px 0;
+}
+
+.sftp-tree-queue-item-status {
+  color: var(--text-muted);
+}
+
+.sftp-tree-queue-item.done .sftp-tree-queue-item-status {
+  color: var(--ok);
+}
+
+.sftp-tree-queue-item.error .sftp-tree-queue-item-status {
+  color: var(--err);
+}
+
+.sftp-tree-queue-item.cancelled {
+  opacity: 0.7;
 }
 
 .sftp-tree-status {
@@ -3425,6 +3533,12 @@ input[type='checkbox']:disabled {
 .sftp-tree-row.on {
   background: color-mix(in srgb, var(--accent) 12%, transparent);
   color: var(--accent);
+}
+
+/* Distinct from .on ("open in the editor") — a row can be selected for a
+   batch download without being open, and vice versa. */
+.sftp-tree-row.selected {
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
 }
 
 .sftp-tree-toggle {
@@ -3689,6 +3803,51 @@ input[type='checkbox']:disabled {
   color: var(--text-muted);
   padding: 20px;
   text-align: center;
+}
+
+.sftp-editor-preview-loading {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.sftp-editor-preview-loading .sftp-tree-transfer {
+  width: 100%;
+  max-width: 320px;
+}
+
+.sftp-editor-preview-queued {
+  color: var(--text-muted);
+  font-size: 12px;
+  text-align: center;
+  max-width: 320px;
+}
+
+.sftp-editor-preview-image,
+.sftp-editor-preview-video,
+.sftp-editor-preview-audio {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.sftp-editor-preview-image img,
+.sftp-editor-preview-video video {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.sftp-editor-preview-pdf {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border: none;
 }
 
 /* Gutter + editor sit side by side in one scrollable row: the row itself

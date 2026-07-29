@@ -7,8 +7,10 @@
 //! is a request/response file browser, not a byte stream.
 
 use std::collections::HashMap;
-use std::io::{Cursor, Read, Write};
+use std::io::{self, Cursor, Read, Write};
 use std::net::ToSocketAddrs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -36,6 +38,32 @@ const IO_TIMEOUT: Duration = Duration::from_secs(30);
 /// a multi-MB transfer in reasonably fine steps).
 const TRANSFER_CHUNK_SIZE: usize = 256 * 1024;
 
+/// Hard cap for `read_file` (the "open as text in the editor" path) —
+/// unlike the frontend's own soft warn-before-open confirm (checked against
+/// the directory listing's reported size, which some embedded FTP servers
+/// never report accurately at all), this is enforced against bytes actually
+/// received while streaming, so it can't be bypassed by a missing or wrong
+/// LIST size. `TEXT_PREVIEW_LIMIT_MARKER` is a stable substring the
+/// frontend matches on to show a "download instead" affordance rather than
+/// a generic error message.
+const TEXT_READ_HARD_CAP_BYTES: u64 = 20 * 1024 * 1024;
+const TEXT_PREVIEW_LIMIT_MARKER: &str = "text-preview-limit-exceeded";
+
+/// Stable marker substring for a transfer stopped via `cancel_transfer` (an
+/// explicit user cancel, or `disconnect()` cancelling whatever's in flight
+/// so it doesn't block waiting on the session's lock — see both below) —
+/// the frontend matches on this to show a quiet "cancelled" state instead
+/// of a scary error.
+const TRANSFER_CANCELLED_MARKER: &str = "transfer-cancelled";
+
+/// Root of every FTP tab's downloaded-for-preview temp files (images,
+/// video, audio, PDF — anything routed away from `read_file` because it's
+/// not meant to be opened as text). One subfolder per tab id underneath,
+/// so closing a tab or disconnecting can delete just that tab's files, and
+/// a whole-root sweep on app startup cleans up anything orphaned by a
+/// previous crash.
+const PREVIEW_TEMP_DIR: &str = "edt-ftp-preview";
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FtpEntry {
@@ -54,6 +82,34 @@ pub struct FtpEntry {
     /// didn't carry a usable timestamp (format varies a lot server to
     /// server — never worth failing the whole listing over).
     pub modified_ms: i64,
+}
+
+/// Replaces anything that isn't alphanumeric/`-`/`_` with `_` — used for
+/// path components derived from caller-supplied strings (a tab id, a
+/// remote file's stem) so they can never escape their intended directory
+/// (no `/`, no `..`) or otherwise produce an invalid path component.
+fn sanitize_path_component(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+/// Root of every FTP tab's downloaded-for-preview temp files — swept in
+/// bulk on app startup to clean up anything orphaned by a previous crash.
+pub fn preview_temp_root() -> PathBuf {
+    std::env::temp_dir().join(PREVIEW_TEMP_DIR)
+}
+
+/// One tab's own preview subfolder — deleted in bulk when that tab's FTP
+/// session disconnects.
+pub fn preview_temp_dir_for_tab(tab_id: &str) -> PathBuf {
+    preview_temp_root().join(sanitize_path_component(tab_id))
 }
 
 /// Joins a listed directory and an entry's bare name into a full FTP path.
@@ -126,6 +182,15 @@ fn parse_list_line(line: &str) -> Option<FtpEntry> {
 // blocking every other FTP command — including on unrelated sessions.
 pub struct FtpManager {
     sessions: Mutex<HashMap<String, Arc<Mutex<FtpStream>>>>,
+    /// One flag per session with a transfer currently in flight
+    /// (`read_file`/`download`/`upload` all register one for their
+    /// duration — anything that streams in a chunked loop) — checked each
+    /// loop iteration so `cancel_transfer` can stop it promptly, and so
+    /// `disconnect()` doesn't block for the entire remaining transfer
+    /// waiting to acquire the session's own lock (see `disconnect()`).
+    /// `list`/`pwd`/etc. are single blocking calls with nothing to check a
+    /// flag between, so they aren't cancellable this way.
+    cancel_flags: Mutex<HashMap<String, Arc<AtomicBool>>>,
 }
 
 impl Default for FtpManager {
@@ -138,6 +203,33 @@ impl FtpManager {
     pub fn new() -> Self {
         Self {
             sessions: Mutex::new(HashMap::new()),
+            cancel_flags: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Registers a fresh, unset flag for `id`, overwriting any stale one
+    /// left over from a previous transfer on the same session — so a cancel
+    /// click that arrives late (after the transfer it was meant for already
+    /// finished) can only ever affect a newer transfer that hasn't started
+    /// reading yet, never silently target the wrong one.
+    fn register_cancel_flag(&self, id: &str) -> Arc<AtomicBool> {
+        let flag = Arc::new(AtomicBool::new(false));
+        self.cancel_flags
+            .lock()
+            .unwrap()
+            .insert(id.to_string(), flag.clone());
+        flag
+    }
+
+    fn clear_cancel_flag(&self, id: &str) {
+        self.cancel_flags.lock().unwrap().remove(id);
+    }
+
+    /// Signals whatever transfer is currently registered for `id` to stop
+    /// as soon as it next checks — a no-op if nothing is in flight.
+    pub fn cancel_transfer(&self, id: &str) {
+        if let Some(flag) = self.cancel_flags.lock().unwrap().get(id) {
+            flag.store(true, Ordering::SeqCst);
         }
     }
 
@@ -177,7 +269,14 @@ impl FtpManager {
         Ok(())
     }
 
+    /// Signals any in-flight transfer on this session to stop *before*
+    /// touching the session lock — without this, disconnecting while a
+    /// download/upload/read was in progress would block here until that
+    /// entire transfer finished (or the data connection genuinely stalled
+    /// out at `IO_TIMEOUT`), since the transfer holds the same lock
+    /// `quit()` needs for the whole time it runs.
     pub fn disconnect(&self, id: &str) {
+        self.cancel_transfer(id);
         let stream = self.sessions.lock().unwrap().remove(id);
         if let Some(stream) = stream {
             let _ = stream.lock().unwrap().quit();
@@ -244,9 +343,87 @@ impl FtpManager {
             .collect())
     }
 
+    /// Streams instead of `retr_as_buffer`'s one-shot whole-file-into-memory
+    /// call — the "open as text in the editor" path is only reached at all
+    /// for files `previewKindForPath` (frontend) classified as text, but
+    /// that's a guess from the extension alone, and even a real text file
+    /// could be unexpectedly huge, so this still needs its own hard cap
+    /// rather than trusting the caller. See `TEXT_READ_HARD_CAP_BYTES`.
     pub fn read_file(&self, id: &str, path: &str) -> Result<Vec<u8>, String> {
-        let cursor = self.with_session(id, |s| s.retr_as_buffer(path))?;
-        Ok(cursor.into_inner())
+        let cancel_flag = self.register_cancel_flag(id);
+        let result = self.with_session(id, |s| {
+            let mut stream = s.retr_as_stream(path)?;
+            let mut buf = vec![0u8; TRANSFER_CHUNK_SIZE];
+            let mut data: Vec<u8> = Vec::new();
+            loop {
+                if cancel_flag.load(Ordering::SeqCst) {
+                    // Just dropping `stream` here (as an earlier version of
+                    // this did) leaves the server mid-RETR: it's still
+                    // trying to send data our now-closed data connection
+                    // will never read, so the control connection's next
+                    // command (even just QUIT) can get a stale/unexpected
+                    // reply — on some embedded FTP servers that's enough to
+                    // make them refuse the *next* connection attempt from
+                    // this client until they notice the abandoned session
+                    // has gone stale on their own. `abort()` sends the
+                    // proper FTP ABOR command and drains the 426+226
+                    // handshake it triggers, leaving the connection clean
+                    // for whatever comes next (another command, or QUIT).
+                    let _ = s.abort(stream);
+                    return Err(FtpError::ConnectionError(io::Error::other(
+                        TRANSFER_CANCELLED_MARKER,
+                    )));
+                }
+                let n = stream.read(&mut buf).map_err(FtpError::ConnectionError)?;
+                if n == 0 {
+                    break;
+                }
+                data.extend_from_slice(&buf[..n]);
+                if data.len() as u64 > TEXT_READ_HARD_CAP_BYTES {
+                    let _ = s.abort(stream);
+                    return Err(FtpError::ConnectionError(io::Error::other(
+                        TEXT_PREVIEW_LIMIT_MARKER,
+                    )));
+                }
+            }
+            s.finalize_retr_stream(stream)?;
+            Ok(data)
+        });
+        self.clear_cancel_flag(id);
+        result
+    }
+
+    /// Deterministic local temp-file path for previewing `remote_path` from
+    /// tab `tab_id` — no session/network involved, just path math, so the
+    /// frontend can get this path before kicking off the actual (chunked,
+    /// progress-reporting) download via the existing `download()`/
+    /// `ftp_download`. Keyed by a hash of the full remote path, not just
+    /// the basename, so two same-named files from different remote folders
+    /// opened in the same tab don't collide. The original extension is
+    /// preserved so the OS/webview can sniff the right content type for the
+    /// asset protocol.
+    pub fn preview_temp_path(tab_id: &str, remote_path: &str) -> Result<PathBuf, String> {
+        let dir = preview_temp_dir_for_tab(tab_id);
+        std::fs::create_dir_all(&dir).map_err(|e| format!("failed to create {dir:?}: {e}"))?;
+
+        let basename = remote_path
+            .rsplit('/')
+            .next()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("file");
+        let (stem, ext) = match basename.rsplit_once('.') {
+            Some((stem, ext)) => (stem, format!(".{ext}")),
+            None => (basename, String::new()),
+        };
+
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        std::hash::Hash::hash(&remote_path, &mut hasher);
+        let hash = std::hash::Hasher::finish(&hasher);
+
+        Ok(dir.join(format!(
+            "{}-{hash:016x}{ext}",
+            sanitize_path_component(stem)
+        )))
     }
 
     /// Writes `content`, creating the file if absent and truncating it if
@@ -292,14 +469,28 @@ impl FtpManager {
         local_path: &str,
         mut on_progress: impl FnMut(u64, u64) + Send,
     ) -> Result<(), String> {
-        let mut local_file = std::fs::File::create(local_path)
-            .map_err(|e| format!("failed to write {local_path}: {e}"))?;
-        self.with_session(id, |s| {
+        let cancel_flag = self.register_cancel_flag(id);
+        let mut local_file = match std::fs::File::create(local_path) {
+            Ok(f) => f,
+            Err(e) => {
+                self.clear_cancel_flag(id);
+                return Err(format!("failed to write {local_path}: {e}"));
+            }
+        };
+        let result = self.with_session(id, |s| {
             let total = s.size(remote_path).unwrap_or(0) as u64;
             let mut stream = s.retr_as_stream(remote_path)?;
             let mut buf = vec![0u8; TRANSFER_CHUNK_SIZE];
             let mut transferred: u64 = 0;
             loop {
+                if cancel_flag.load(Ordering::SeqCst) {
+                    // See read_file's identical check for why this must be
+                    // a proper ABOR, not just dropping the stream.
+                    let _ = s.abort(stream);
+                    return Err(FtpError::ConnectionError(io::Error::other(
+                        TRANSFER_CANCELLED_MARKER,
+                    )));
+                }
                 let n = stream.read(&mut buf).map_err(FtpError::ConnectionError)?;
                 if n == 0 {
                     break;
@@ -311,7 +502,9 @@ impl FtpManager {
                 on_progress(transferred, total);
             }
             s.finalize_retr_stream(stream)
-        })
+        });
+        self.clear_cancel_flag(id);
+        result
     }
 
     /// Same chunked-with-progress shape as `download`.
@@ -322,14 +515,33 @@ impl FtpManager {
         remote_path: &str,
         mut on_progress: impl FnMut(u64, u64) + Send,
     ) -> Result<(), String> {
-        let mut local_file = std::fs::File::open(local_path)
-            .map_err(|e| format!("failed to read {local_path}: {e}"))?;
+        let cancel_flag = self.register_cancel_flag(id);
+        let mut local_file = match std::fs::File::open(local_path) {
+            Ok(f) => f,
+            Err(e) => {
+                self.clear_cancel_flag(id);
+                return Err(format!("failed to read {local_path}: {e}"));
+            }
+        };
         let total = local_file.metadata().map(|m| m.len()).unwrap_or(0);
-        self.with_session(id, |s| {
+        let result = self.with_session(id, |s| {
             let mut stream = s.put_with_stream(remote_path)?;
             let mut buf = vec![0u8; TRANSFER_CHUNK_SIZE];
             let mut transferred: u64 = 0;
             loop {
+                if cancel_flag.load(Ordering::SeqCst) {
+                    // Unlike a cancelled download, there's no ABOR needed
+                    // here: for an upload *we* are the one sending, so
+                    // simply closing the data connection early (via the
+                    // same finalize call the natural-completion path below
+                    // uses) is already a well-formed "end of file, it's
+                    // just short" from the server's point of view — it has
+                    // nothing left to wait for us to read.
+                    let _ = s.finalize_put_stream(stream);
+                    return Err(FtpError::ConnectionError(io::Error::other(
+                        TRANSFER_CANCELLED_MARKER,
+                    )));
+                }
                 let n = local_file
                     .read(&mut buf)
                     .map_err(FtpError::ConnectionError)?;
@@ -343,7 +555,9 @@ impl FtpManager {
                 on_progress(transferred, total);
             }
             s.finalize_put_stream(stream)
-        })
+        });
+        self.clear_cancel_flag(id);
+        result
     }
 }
 
@@ -424,5 +638,41 @@ mod tests {
         let manager = FtpManager::new();
         let err = manager.write_file("nope", "/x", b"hi").unwrap_err();
         assert!(err.contains("connect first"));
+    }
+
+    #[test]
+    fn preview_temp_path_preserves_extension() {
+        let path = FtpManager::preview_temp_path("tab-1", "/videos/clip.mp4").unwrap();
+        assert_eq!(path.extension().unwrap(), "mp4");
+    }
+
+    #[test]
+    fn preview_temp_path_avoids_collisions_across_same_named_files() {
+        let a = FtpManager::preview_temp_path("tab-1", "/a/clip.mp4").unwrap();
+        let b = FtpManager::preview_temp_path("tab-1", "/b/clip.mp4").unwrap();
+        assert_ne!(
+            a, b,
+            "same basename from different remote folders must not collide"
+        );
+    }
+
+    #[test]
+    fn preview_temp_path_is_deterministic() {
+        let a = FtpManager::preview_temp_path("tab-1", "/a/clip.mp4").unwrap();
+        let b = FtpManager::preview_temp_path("tab-1", "/a/clip.mp4").unwrap();
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn preview_temp_path_sanitizes_tab_id() {
+        let path = FtpManager::preview_temp_path("tab/../weird id", "/f.png").unwrap();
+        let dir_name = path
+            .parent()
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(!dir_name.contains('/') && !dir_name.contains(".."));
     }
 }

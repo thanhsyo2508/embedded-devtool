@@ -1979,11 +1979,52 @@ fn ftp_write_file(
     manager.write_file(&id, &path, &content)
 }
 
+/// Deterministic local path for downloading `remote_path` into for preview
+/// (image/video/audio/PDF) — pure path math, no session/network involved.
+/// The caller feeds the result straight into the existing `ftp_download`.
+#[tauri::command]
+fn ftp_preview_path(id: String, remote_path: String) -> Result<String, String> {
+    ftp::FtpManager::preview_temp_path(&id, &remote_path).map(|p| p.to_string_lossy().to_string())
+}
+
+/// Best-effort delete of one preview temp file, called when its editor tab
+/// closes (while the FTP session itself stays open) — errors are ignored,
+/// same as every other cleanup path here.
+#[tauri::command]
+fn ftp_preview_release(local_path: String) {
+    let _ = std::fs::remove_file(&local_path);
+}
+
+/// Best-effort delete of a whole FTP tab's preview temp folder — called
+/// only when the tab itself is actually closed (`disposeSession`), NOT on
+/// a soft "Disconnect" (`disconnectSession`), which deliberately keeps
+/// `openFiles` (including open previews) visible so unsaved edits aren't
+/// lost. Deleting these files on every disconnect would leave an open
+/// image/video preview pointing at a file that no longer exists while the
+/// tab still shows it as open.
+#[tauri::command]
+fn ftp_preview_release_tab(id: String) {
+    let _ = std::fs::remove_dir_all(ftp::preview_temp_dir_for_tab(&id));
+}
+
+/// Stops whatever transfer is currently running on `connection_id` (the
+/// same value passed as `ftp_download`/`ftp_upload`'s `connection_id`, or
+/// the tab's own id for the primary connection / `ftp_read_file`) — a
+/// no-op if nothing is in flight there. The transfer notices on its next
+/// loop iteration and reports itself done via the usual
+/// "ftp://transferDone" event, with a message the frontend recognizes as a
+/// cancellation rather than a failure.
+#[tauri::command]
+fn ftp_cancel_transfer(manager: tauri::State<Arc<ftp::FtpManager>>, connection_id: String) {
+    manager.cancel_transfer(&connection_id);
+}
+
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct FtpTransferDoneEvent {
     id: String,
     operation: &'static str,
+    remote_path: String,
     success: bool,
     message: String,
 }
@@ -1993,6 +2034,7 @@ struct FtpTransferDoneEvent {
 struct FtpTransferProgressEvent {
     id: String,
     operation: &'static str,
+    remote_path: String,
     transferred: u64,
     total: u64,
 }
@@ -2009,31 +2051,45 @@ fn ftp_download(
     id: String,
     remote_path: String,
     local_path: String,
+    // Which `FtpManager` session actually runs the transfer — defaults to
+    // `id` (every existing caller). `id` itself always stays "which tab's
+    // UI state owns the resulting events" (see the emits below), letting a
+    // caller run a transfer against a second connection (a distinct
+    // session key) while events still land on the right tab.
+    connection_id: Option<String>,
 ) {
     let manager = manager.inner().clone();
     thread::spawn(move || {
+        let session_key = connection_id.unwrap_or_else(|| id.clone());
         let progress_app = app.clone();
         let progress_id = id.clone();
-        let (success, message) =
-            match manager.download(&id, &remote_path, &local_path, move |transferred, total| {
+        let progress_remote_path = remote_path.clone();
+        let (success, message) = match manager.download(
+            &session_key,
+            &remote_path,
+            &local_path,
+            move |transferred, total| {
                 let _ = progress_app.emit(
                     "ftp://transferProgress",
                     FtpTransferProgressEvent {
                         id: progress_id.clone(),
                         operation: "download",
+                        remote_path: progress_remote_path.clone(),
                         transferred,
                         total,
                     },
                 );
-            }) {
-                Ok(()) => (true, "Download complete".to_string()),
-                Err(e) => (false, e),
-            };
+            },
+        ) {
+            Ok(()) => (true, "Download complete".to_string()),
+            Err(e) => (false, e),
+        };
         let _ = app.emit(
             "ftp://transferDone",
             FtpTransferDoneEvent {
                 id,
                 operation: "download",
+                remote_path,
                 success,
                 message,
             },
@@ -2048,31 +2104,40 @@ fn ftp_upload(
     id: String,
     local_path: String,
     remote_path: String,
+    connection_id: Option<String>,
 ) {
     let manager = manager.inner().clone();
     thread::spawn(move || {
+        let session_key = connection_id.unwrap_or_else(|| id.clone());
         let progress_app = app.clone();
         let progress_id = id.clone();
-        let (success, message) =
-            match manager.upload(&id, &local_path, &remote_path, move |transferred, total| {
+        let progress_remote_path = remote_path.clone();
+        let (success, message) = match manager.upload(
+            &session_key,
+            &local_path,
+            &remote_path,
+            move |transferred, total| {
                 let _ = progress_app.emit(
                     "ftp://transferProgress",
                     FtpTransferProgressEvent {
                         id: progress_id.clone(),
                         operation: "upload",
+                        remote_path: progress_remote_path.clone(),
                         transferred,
                         total,
                     },
                 );
-            }) {
-                Ok(()) => (true, "Upload complete".to_string()),
-                Err(e) => (false, e),
-            };
+            },
+        ) {
+            Ok(()) => (true, "Upload complete".to_string()),
+            Err(e) => (false, e),
+        };
         let _ = app.emit(
             "ftp://transferDone",
             FtpTransferDoneEvent {
                 id,
                 operation: "upload",
+                remote_path,
                 success,
                 message,
             },
@@ -2358,6 +2423,12 @@ pub fn run() {
         .manage(ftp_server_manager)
         .manage(KeepAwakeState(Mutex::new(None)))
         .setup(move |app| {
+            // Sweeps any FTP preview temp files orphaned by a previous
+            // crash (normal tab closes already clean up per-tab — see
+            // `ftp_preview_release_tab`). Best-effort, run before anything
+            // else touches this directory.
+            let _ = std::fs::remove_dir_all(ftp::preview_temp_root());
+
             let handle = app.handle().clone();
             // Resolved here rather than alongside the other managers above
             // because it needs the app's own config directory, which isn't
@@ -2475,6 +2546,10 @@ pub fn run() {
             ftp_rename,
             ftp_read_file,
             ftp_write_file,
+            ftp_preview_path,
+            ftp_preview_release,
+            ftp_preview_release_tab,
+            ftp_cancel_transfer,
             ftp_download,
             ftp_upload,
             ftp_server_start,

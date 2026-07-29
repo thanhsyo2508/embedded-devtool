@@ -1,9 +1,11 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
+import { convertFileSrc } from '@tauri-apps/api/core'
 import Editor from 'react-simple-code-editor'
 import { useTranslation } from 'react-i18next'
 import { useTabsStore, type TabState } from '../state/tabsStore'
 import {
   DEFAULT_FTP_SESSION,
+  formatBytes,
   useFtpTreeStore,
   type FtpEditorGroup,
   type OpenFtpFile,
@@ -171,6 +173,23 @@ function EditorGroupPane({
 
   const lineCount = activeFile ? activeFile.content.split('\n').length : 1
 
+  // An FTP tab has exactly one control connection (see ftpTreeStore.ts's
+  // `ensureConnected` doc comment — kept deliberately, since many embedded
+  // FTP servers reject a second simultaneous connection), so only one
+  // preview download can actually be in flight at a time. Without this, a
+  // second file opened while the first is still downloading would just show
+  // a progress bar stuck at 0% with no indication why — this detects that
+  // case (another open file is still downloading and this one hasn't
+  // received its first progress event yet) to show a "waiting" state
+  // instead, which flips to a normal progress bar the moment its own
+  // transfer actually starts.
+  const isQueued = Boolean(
+    activeFile?.loading &&
+    activeFile.previewKind !== 'text' &&
+    !activeFile.previewProgress &&
+    openFiles.some((f) => f.path !== activeFile.path && f.previewKind !== 'text' && f.loading),
+  )
+
   return (
     <div
       className={`sftp-editor-group ${isFocused ? 'on' : ''}`}
@@ -288,8 +307,63 @@ function EditorGroupPane({
             </div>
           </div>
           {activeFile.error && <p className="connect-error">{activeFile.error}</p>}
-          {activeFile.loading ? (
+          {activeFile.loading && activeFile.previewKind !== 'text' ? (
+            <div className="sftp-editor-preview-loading">
+              {isQueued ? (
+                <div className="sftp-editor-preview-queued">{t('ftp.tree.previewQueued')}</div>
+              ) : (
+                <div className="sftp-tree-transfer">
+                  <div className="sftp-tree-transfer-label">
+                    {t('ftp.tree.downloading')}{' '}
+                    {activeFile.previewProgress && activeFile.previewProgress.total > 0
+                      ? `${Math.round((activeFile.previewProgress.transferred / activeFile.previewProgress.total) * 100)}%`
+                      : formatBytes(activeFile.previewProgress?.transferred ?? 0)}
+                    {activeFile.previewProgress && activeFile.previewProgress.bytesPerSec > 0 && (
+                      <> · {formatBytes(activeFile.previewProgress.bytesPerSec)}/s</>
+                    )}
+                  </div>
+                  <div className="sftp-tree-transfer-bar">
+                    <div
+                      className="sftp-tree-transfer-fill"
+                      style={{
+                        width:
+                          activeFile.previewProgress && activeFile.previewProgress.total > 0
+                            ? `${Math.min(100, (activeFile.previewProgress.transferred / activeFile.previewProgress.total) * 100)}%`
+                            : '100%',
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : activeFile.loading ? (
             <div className="sftp-editor-loading">{t('ftp.tree.connecting')}</div>
+          ) : !activeFile.error &&
+            activeFile.previewKind === 'image' &&
+            activeFile.previewLocalPath ? (
+            <div className="sftp-editor-preview-image">
+              <img src={convertFileSrc(activeFile.previewLocalPath)} alt={activeFile.name} />
+            </div>
+          ) : !activeFile.error &&
+            activeFile.previewKind === 'video' &&
+            activeFile.previewLocalPath ? (
+            <div className="sftp-editor-preview-video">
+              <video src={convertFileSrc(activeFile.previewLocalPath)} controls />
+            </div>
+          ) : !activeFile.error &&
+            activeFile.previewKind === 'audio' &&
+            activeFile.previewLocalPath ? (
+            <div className="sftp-editor-preview-audio">
+              <audio src={convertFileSrc(activeFile.previewLocalPath)} controls />
+            </div>
+          ) : !activeFile.error &&
+            activeFile.previewKind === 'pdf' &&
+            activeFile.previewLocalPath ? (
+            <embed
+              type="application/pdf"
+              src={convertFileSrc(activeFile.previewLocalPath)}
+              className="sftp-editor-preview-pdf"
+            />
           ) : activeFile.isBinary ? (
             <div className="sftp-editor-binary-notice">{t('ftp.tree.binaryFile')}</div>
           ) : (
