@@ -5,10 +5,80 @@
     <link rel="icon" type="image/svg+xml" href="/vite.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Tauri + React + Typescript</title>
+    <script>
+      // Mirrors App.tsx's own theme effect, run synchronously before first
+      // paint so the splash below matches the app's actual theme choice
+      // instead of always guessing "system" and flashing to the real one
+      // once React mounts and reads the persisted setting itself.
+      ;(function () {
+        try {
+          var raw = localStorage.getItem('edt-settings')
+          var theme = raw ? JSON.parse(raw).state.theme : null
+          if (theme === 'light' || theme === 'dark') {
+            document.documentElement.dataset.theme = theme
+          }
+        } catch (e) {
+          /* first launch, corrupted storage, etc. — fall back to system */
+        }
+      })()
+    </script>
+    <style>
+      :root {
+        --splash-bg: #f6f6f6;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --splash-bg: #171814;
+        }
+      }
+      :root[data-theme='dark'] {
+        --splash-bg: #171814;
+      }
+      :root[data-theme='light'] {
+        --splash-bg: #f6f6f6;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: var(--splash-bg);
+      }
+      #app-splash {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: var(--splash-bg);
+        z-index: 9999;
+        transition: opacity 0.25s ease;
+      }
+      #app-splash img {
+        width: 96px;
+        height: 96px;
+        animation: app-splash-pulse 1.6s ease-in-out infinite;
+      }
+      @keyframes app-splash-pulse {
+        0%,
+        100% {
+          transform: scale(1);
+          opacity: 1;
+        }
+        50% {
+          transform: scale(0.92);
+          opacity: 0.7;
+        }
+      }
+      #app-splash.app-splash-hidden {
+        opacity: 0;
+        pointer-events: none;
+      }
+    </style>
   </head>
 
   <body>
     <div id="root"></div>
+    <div id="app-splash"><img src="/edt-logo.png" alt="" /></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

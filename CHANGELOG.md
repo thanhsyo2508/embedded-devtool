@@ -6,6 +6,9 @@
 
 ## Unreleased
 
+- **Added a startup splash screen** to cover the blank white flash while
+  the app's window opens and its interface loads — the logo, with a gentle
+  pulse animation, fades out once the interface is actually ready.
 - **Fixed the FTP client freezing when disconnecting during a download (or
   text-file open), and fixed reconnecting afterward sometimes failing.** A
   transfer held its connection's lock for its entire duration, and
