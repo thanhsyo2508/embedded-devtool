@@ -926,7 +926,11 @@
     "fromPort": "From port",
     "toPort": "To port",
     "scanningRange": "Scanning {{from}}–{{to}}…",
-    "noOpenPorts": "No open ports found."
+    "noOpenPorts": "No open ports found.",
+    "timeout": "Timeout (ms)",
+    "timeoutHint": "How long each port connect attempt waits, in milliseconds. Lower = faster sweeps on a healthy LAN; raise it for slow or distant devices.",
+    "rangeCount_one": "{{count}} port to scan",
+    "rangeCount_other": "{{count}} ports to scan"
   },
   "provision": {
     "statusRunning": "Step {{step}}/{{total}}",
@@ -1072,6 +1076,9 @@
     "dsrTitle": "Data Set Ready",
     "riTitle": "Ring Indicator",
     "cdTitle": "Carrier Detect",
+    "peerConnectedTitle": "Peer connected: {{peer}}",
+    "peerWaitingTitle": "Waiting for a peer to connect…",
+    "peerWaiting": "No peer",
     "disconnect": "Disconnect",
     "reconnect": "Reconnect",
     "reconnecting": "Reconnecting…"

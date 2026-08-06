@@ -149,7 +149,12 @@ pub fn scan_ports<F>(ips: &[Ipv4Addr], ports: &[u16], timeout_ms: u64, on_hit: F
 where
     F: Fn(PortHit) + Send + Sync + 'static,
 {
-    const WORKERS: usize = 128;
+    // 256 workers — more parallel connect attempts per port so the common
+    // "scan a /24 × ~20 ports" sweep finishes noticeably faster on a normal
+    // LAN (each worker is just a blocking connect with its own timeout, so
+    // the pool is cheap; 128 was the original and 256 stays comfortably
+    // below socket-descriptor exhaustion on any OS this runs on).
+    const WORKERS: usize = 256;
     let timeout = Duration::from_millis(timeout_ms.clamp(100, 5_000));
     let on_hit = Arc::new(on_hit);
 

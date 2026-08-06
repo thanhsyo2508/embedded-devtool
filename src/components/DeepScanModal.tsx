@@ -2,6 +2,14 @@ import { useTranslation } from 'react-i18next'
 import { useNetScanStore } from '../state/netScanStore'
 import { SearchIcon, XIcon } from './icons'
 
+/** Count of ports in the requested range — the whole 1-65535 is now allowed
+ * (backend cap raised to match), shown next to the Scan button so a full
+ * sweep doesn't come as a surprise. */
+function rangeSize(from: number, to: number): number {
+  if (!Number.isFinite(from) || !Number.isFinite(to) || from > to) return 0
+  return Math.max(0, to - from + 1)
+}
+
 export function DeepScanModal() {
   const { t } = useTranslation()
   const deepScanIp = useNetScanStore((s) => s.deepScanIp)
@@ -63,6 +71,11 @@ export function DeepScanModal() {
             {deepScanScanning ? t('netScan.scanning') : t('netScan.scan')}
           </button>
         </div>
+        <p className="netscan-range-note">
+          {t('netScan.rangeCount', {
+            count: rangeSize(deepScanFrom, deepScanTo),
+          })}
+        </p>
 
         {deepScanScanning && deepScanHits.length === 0 && (
           <p className="mdns-empty">

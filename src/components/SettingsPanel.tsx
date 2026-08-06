@@ -35,6 +35,10 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
   const settings = useSettingsStore()
   const [showGuide, setShowGuide] = useState(false)
   const [appVersion, setAppVersion] = useState<string | null>(null)
+  // Local draft for the UI-scale number input — a controlled input bound to
+  // the clamped store value would refuse to show "10" or "1" while typing
+  // "105", so the field edits a string and commits (clamped) on blur/Enter.
+  const [uiScaleDraft, setUiScaleDraft] = useState(String(settings.uiScale))
   const updateStatus = useUpdateStore((s) => s.status)
   const updateVersion = useUpdateStore((s) => s.version)
   const updateBody = useUpdateStore((s) => s.body)
@@ -212,9 +216,33 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
               max={UI_SCALE_MAX}
               step={UI_SCALE_STEP}
               value={settings.uiScale}
-              onChange={(e) => settings.setUiScale(Number(e.target.value))}
+              onChange={(e) => {
+                settings.setUiScale(Number(e.target.value))
+                setUiScaleDraft(e.target.value)
+              }}
             />
-            <span className="mono ui-scale-value">{settings.uiScale}%</span>
+            <input
+              type="number"
+              className={`ui-scale-input ${Number(uiScaleDraft) < UI_SCALE_MIN || Number(uiScaleDraft) > UI_SCALE_MAX ? 'invalid' : ''}`}
+              min={UI_SCALE_MIN}
+              max={UI_SCALE_MAX}
+              step={UI_SCALE_STEP}
+              value={uiScaleDraft}
+              title={t('settings.uiScaleHint')}
+              aria-label={t('settings.uiScale')}
+              onChange={(e) => setUiScaleDraft(e.target.value)}
+              onBlur={() => {
+                settings.setUiScale(Number(uiScaleDraft))
+                setUiScaleDraft(String(settings.uiScale))
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  settings.setUiScale(Number(uiScaleDraft))
+                  setUiScaleDraft(String(settings.uiScale))
+                }
+              }}
+            />
+            <span className="ui-scale-suffix">%</span>
           </div>
         </div>
 

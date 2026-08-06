@@ -223,6 +223,16 @@ export function onWsFrame(cb: (event: WsFrameEvent) => void): Promise<UnlistenFn
   return listen<WsFrameEvent>('ws://frame', (event) => cb(event.payload))
 }
 
+/** A peer connected to / disconnected from a server-mode stream (TCP/WS
+ * server). `peer` is only present on Connected — the server doesn't know who
+ * the *new* client is at the moment the old one goes away. */
+export type PeerLifecycleEvent =
+  { kind: 'connected'; streamId: string; peer: string } | { kind: 'disconnected'; streamId: string }
+
+export function onNetworkPeer(cb: (event: PeerLifecycleEvent) => void): Promise<UnlistenFn> {
+  return listen<PeerLifecycleEvent>('network://peer', (event) => cb(event.payload))
+}
+
 /** Sends a WebSocket Text frame — unlike writeNetworkStream (always sends
  * Binary), this preserves the frame kind for peers that distinguish them. */
 export function wsSendText(id: string, text: string): Promise<void> {

@@ -4,6 +4,7 @@ import type { TabState } from '../state/tabsStore'
 import { useUdpStore, type UdpDatagramRecord } from '../state/udpStore'
 import { decodeText, looksBinary, toHexDump } from '../lib/payloadFormat'
 import { relativeTime } from '../lib/relativeTime'
+import { ProtocolSendBar } from './ProtocolSendBar'
 import { TrashIcon } from './icons'
 
 // Stable reference for "no packets yet" — see the MqttPanel blank-screen
@@ -69,6 +70,8 @@ export function UdpPanel({ tab }: { tab: TabState }) {
           })
         )}
       </div>
+
+      <ProtocolSendBar tab={tab} kind="udp" />
     </div>
   )
 }

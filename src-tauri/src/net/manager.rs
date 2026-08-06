@@ -63,7 +63,10 @@ impl NetworkManager {
     }
 
     pub fn open_tcp_server(&self, id: String, port: u16) -> Result<(), String> {
-        self.open(id, Box::new(TcpServerStream::new(port)))
+        self.open(
+            id.clone(),
+            Box::new(TcpServerStream::new(id, self.event_bus.clone(), port)),
+        )
     }
 
     pub fn open_udp(

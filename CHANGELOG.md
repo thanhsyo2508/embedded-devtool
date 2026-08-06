@@ -6,6 +6,29 @@
 
 ## Unreleased
 
+- **Fixed the UI-scale slider drifting away from the cursor while dragging.**
+  Adjusting the interface zoom in Settings used to rescale the settings
+  panel itself as you dragged, so the thumb slid out from under the mouse
+  mid-drag. Overlays (Settings, Flash, Net Scan, FTP, …) now sit outside the
+  zoomed area, so the panel stays put while the app behind it re-zooms live
+  as a preview. The slider got a proper styled track/thumb, plus a numeric
+  "%" input box to type an exact zoom instead of dragging.
+- **Overhauled the Net Scan panel** — a cleaner layout (wider panel, grouped
+  CIDR input, timeout control) and faster scans (more parallel connect
+  attempts, plus a user-adjustable per-port timeout). Deep Scan now allows
+  the full 1–65535 port range and shows how many ports will be scanned
+  before you start.
+- **Flash panel now remembers its last settings across app restarts** — the
+  serial port, baud rate, and segment (firmware/FS/bootloader) paths all
+  come back the next time you open the panel.
+- **UDP and WebSocket tabs can now send from the specialized views.** The UDP
+  panel got a send box (text or hex) to the configured remote, and the
+  WebSocket panel's text/hex send now preserves frame type — text goes out
+  as a real Text frame (not a Binary frame), with the same text/hex toggle.
+- **TCP/WS server tabs now show who's connected.** When a peer connects to a
+  TCP or WebSocket server, the toolbar shows the peer's address (with a
+  status light); it clears when the peer disconnects, so you can see at a
+  glance whether anything is talking to your server.
 - **Fixed the SWD/RTT connect freezing the app on a blank white screen.**
   Opening a debug probe used to block the app's main thread for up to 10
   seconds while the probe attach handshake ran — the whole window went

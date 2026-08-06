@@ -12,6 +12,7 @@ import {
 import {
   closeNetworkStream,
   onNetworkData,
+  onNetworkPeer,
   openMqtt,
   openRtt,
   openSsh,
@@ -297,6 +298,10 @@ export interface TabState {
   baudRate: number
   status: TabStatus
   errorMessage?: string
+  /** For server-mode tabs (tcp-server / ws-server): the socket address of the
+   * peer currently connected, set via onNetworkPeer. Cleared when the peer
+   * disconnects (or is replaced by a newer connection). */
+  peerAddress?: string
   connectionConfig: ConnectionConfig
   lines: LogLine[]
   pendingBytes: number[]
@@ -949,6 +954,16 @@ export const useTabsStore = create<TabsStore>((set, get) => ({
           if (event.kind === 'error')
             return { ...tab, status: 'error', errorMessage: event.message }
           return tab
+        }),
+      }))
+    })
+
+    void onNetworkPeer((event) => {
+      set((state) => ({
+        tabs: state.tabs.map((tab) => {
+          if (tab.id !== event.streamId) return tab
+          if (event.kind === 'connected') return { ...tab, peerAddress: event.peer }
+          return { ...tab, peerAddress: undefined }
         }),
       }))
     })

@@ -417,8 +417,10 @@ fn start_network_scan(
 
 /// Deep scan (M-extra): sweeps a custom port range on a single already-known
 /// IP — the counterpart to `start_network_scan`'s fixed common-port list.
-/// Capped at `MAX_DEEP_SCAN_RANGE` ports so a mistaken full 0-65535 request
-/// doesn't tie up the worker pool for minutes.
+/// The whole 1-65535 range is allowed (the UI already lets users type it;
+/// `scan_ports` runs on a worker thread and emits hits incrementally, so a
+/// long sweep just streams results until it finishes — the user can close
+/// the modal to stop watching, it doesn't block anything).
 #[tauri::command]
 fn start_deep_scan(
     app: AppHandle,
@@ -428,7 +430,7 @@ fn start_deep_scan(
     port_to: u16,
     timeout_ms: u64,
 ) -> Result<(), String> {
-    const MAX_DEEP_SCAN_RANGE: u32 = 20_000;
+    const MAX_DEEP_SCAN_RANGE: u32 = 65_535;
 
     let addr: std::net::Ipv4Addr = ip
         .parse()
@@ -660,6 +662,20 @@ struct WsFrameEvent {
     data: Vec<u8>,
 }
 
+/// A peer connected to / disconnected from a server-mode stream (TCP/WS
+/// server). `peer` is only present on `Connected` — the server doesn't know
+/// who the *new* client is at the moment the old one goes away.
+#[derive(Serialize, Clone)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+enum PeerLifecycleEvent {
+    Connected { stream_id: String, peer: String },
+    Disconnected { stream_id: String },
+}
+
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct SwdVariableEvent {
@@ -763,6 +779,18 @@ fn spawn_lifecycle_forwarder(app: AppHandle, event_bus: EventBus) {
                             },
                             data: data.to_vec(),
                         },
+                    );
+                }
+                Event::PeerConnected { stream_id, peer } => {
+                    let _ = app.emit(
+                        "network://peer",
+                        PeerLifecycleEvent::Connected { stream_id, peer },
+                    );
+                }
+                Event::PeerDisconnected { stream_id } => {
+                    let _ = app.emit(
+                        "network://peer",
+                        PeerLifecycleEvent::Disconnected { stream_id },
                     );
                 }
                 Event::SwdVariable {

@@ -164,7 +164,10 @@ body,
   flex-direction: column;
   /* Scales the whole UI uniformly (text, icons, spacing) — see Settings'
      "UI scale" slider. `zoom` (not `transform: scale`) so layout/hit-testing
-     recompute at the scaled size instead of just stretching pixels. */
+     recompute at the scaled size instead of just stretching pixels. Overlay
+     panels (Settings/Flash/NetScan/FTP/Plugins) are mounted as siblings of
+     this root on purpose — see their mount point in App.tsx — so they don't
+     get re-zoomed under the cursor while the slider drags. */
   zoom: var(--ui-scale, 100%);
 }
 
@@ -1860,6 +1863,9 @@ input[type='checkbox']:disabled {
 .settings-overlay {
   position: fixed;
   inset: 0;
+  /* The .app root behind this fills the viewport over the :root --bg, so
+     the translucent scrim dims it identically to before — and lets the
+     user see the app re-zoom live while they drag the UI-scale slider. */
   background: rgba(0, 0, 0, 0.35);
   display: flex;
   justify-content: flex-end;
@@ -1923,16 +1929,80 @@ input[type='checkbox']:disabled {
 
 .ui-scale-control input[type='range'] {
   width: 120px;
+  margin: 0;
   padding: 0;
   border: none;
   background: none;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+  /* Enough vertical room that the thumb's 14px isn't clipped by the
+     row's height. */
+  height: 18px;
 }
 
-.ui-scale-value {
-  width: 3.5em;
+/* Custom track + thumb — the default browser range slider reads as
+   unstyled next to the rest of the settings UI, so draw a themed track
+   (a thin pill in the border color) with the accent-colored fill up to
+   the current value and a round accent thumb. */
+.ui-scale-control input[type='range']::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--border);
+}
+
+.ui-scale-control input[type='range']::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px; /* center the 14px thumb on the 4px track */
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid var(--panel);
+  box-shadow: var(--shadow-sm);
+}
+
+.ui-scale-control input[type='range']::-moz-range-track {
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--border);
+}
+
+.ui-scale-control input[type='range']::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid var(--panel);
+  box-shadow: var(--shadow-sm);
+}
+
+.ui-scale-control input[type='range']:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.ui-scale-input {
+  width: 52px;
   text-align: right;
+  padding: 3px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+  color: var(--text);
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+}
+
+.ui-scale-input.invalid {
+  border-color: var(--err);
+}
+
+.ui-scale-suffix {
   color: var(--text-muted);
   font-size: 12px;
+  flex: none;
 }
 
 .settings-divider {
@@ -2604,7 +2674,10 @@ input[type='checkbox']:disabled {
 }
 
 .netscan-panel {
-  /* width: min(1100px, 94vw); */
+  /* A fixed cap keeps the results table readable instead of spanning the
+     whole window; with 20+ common-port columns it would otherwise get
+     unusably wide on a large monitor. */
+  width: min(1100px, 94vw);
   max-height: 88vh;
   background: var(--panel);
   border: 1px solid var(--border);
@@ -2614,6 +2687,39 @@ input[type='checkbox']:disabled {
   flex-direction: column;
   gap: 12px;
   overflow: hidden;
+}
+
+/* CIDR input + Scan button on the left, timeout field on the right — the
+   timeout is a secondary tweak, so it gets its own compact label+field
+   instead of crowding the primary controls row. */
+.netscan-controls {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.netscan-cidr-row {
+  flex: 1;
+  min-width: 280px;
+}
+
+.netscan-timeout {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: none;
+}
+
+.netscan-timeout input {
+  width: 84px;
+  min-width: 0;
+}
+
+.netscan-range-note {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin: -6px 0 0;
 }
 
 .netscan-table-wrap {
@@ -3103,15 +3209,25 @@ input[type='checkbox']:disabled {
   border-color: var(--accent);
 }
 
-.ws-send-text {
+/* Shared text/hex send bar for the UDP and WS specialized panels — same
+   row layout as the raw view's `.send-panel`, minus line-ending/checksum
+   controls (datagrams and frames are whole units, not line-oriented bytes). */
+.protocol-send-bar {
   display: flex;
+  align-items: center;
   gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
   flex: none;
 }
 
-.ws-send-text input {
+.protocol-send-bar input[type='text'] {
   flex: 1;
   min-width: 0;
+}
+
+.protocol-send-bar input[type='text'].invalid {
+  border-color: var(--err);
 }
 
 /* ---- SSH terminal ---- */

@@ -14,6 +14,20 @@ pub enum Event {
     PortClosed {
         stream_id: String,
     },
+    /// A peer connected to a server-mode stream (TCP/WS server). Unlike the
+    /// generic PortOpened (which is "the *listener* is up"), this is "a
+    /// *client* connected" — the UI shows the peer's address so you can see
+    /// who's talking to the server at a glance. `peer` is the socket address
+    /// of the newly-connected client.
+    PeerConnected {
+        stream_id: String,
+        peer: String,
+    },
+    /// The peer that was connected to a server-mode stream went away
+    /// (dropped or replaced by a newer connection). The listener stays up.
+    PeerDisconnected {
+        stream_id: String,
+    },
     /// Raw bytes received from a stream, batched by the producer (not one
     /// event per byte/line) to keep the bus cheap under high throughput.
     DataReceived {

@@ -152,6 +152,20 @@ export function SignalBar({ tab }: { tab: TabState }) {
           </span>
         </>
       )}
+      {tab.connectionKind === 'tcp-server' || tab.connectionKind === 'ws-server' ? (
+        tab.peerAddress ? (
+          <span
+            className="signal-light on"
+            title={t('signalBar.peerConnectedTitle', { peer: tab.peerAddress })}
+          >
+            ● {tab.peerAddress}
+          </span>
+        ) : (
+          <span className="signal-light" title={t('signalBar.peerWaitingTitle')}>
+            ○ {t('signalBar.peerWaiting')}
+          </span>
+        )
+      ) : null}
       <div className="signal-bar-grow" />
       {tab.status === 'open' ? (
         <button

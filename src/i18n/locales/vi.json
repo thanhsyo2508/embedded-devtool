@@ -919,7 +919,11 @@
     "fromPort": "Từ cổng",
     "toPort": "Đến cổng",
     "scanningRange": "Đang quét {{from}}–{{to}}…",
-    "noOpenPorts": "Không tìm thấy cổng mở nào."
+    "noOpenPorts": "Không tìm thấy cổng mở nào.",
+    "timeout": "Thời gian chờ (ms)",
+    "timeoutHint": "Mỗi lần thử kết nối tới một cổng sẽ chờ tối đa bao nhiêu mili-giây. Thấp hơn = quét nhanh hơn trên LAN ổn định; tăng lên nếu thiết bị chậm hoặc ở xa.",
+    "rangeCount_one": "{{count}} cổng sẽ quét",
+    "rangeCount_other": "{{count}} cổng sẽ quét"
   },
   "provision": {
     "statusRunning": "Bước {{step}}/{{total}}",
@@ -1065,6 +1069,9 @@
     "dsrTitle": "Data Set Ready",
     "riTitle": "Ring Indicator",
     "cdTitle": "Carrier Detect",
+    "peerConnectedTitle": "Peer đã kết nối: {{peer}}",
+    "peerWaitingTitle": "Đang chờ peer kết nối…",
+    "peerWaiting": "Không có peer",
     "disconnect": "Ngắt kết nối",
     "reconnect": "Kết nối lại",
     "reconnecting": "Đang kết nối lại…"

@@ -174,6 +174,8 @@ impl DataStream for TcpClientStream {
 /// each time a client connects, all funneling into the one long-lived pump
 /// thread/channel created in `open()`.
 pub struct TcpServerStream {
+    stream_id: String,
+    event_bus: EventBus,
     port: u16,
     client: Arc<Mutex<Option<TcpStream>>>,
     acceptor_thread: Option<JoinHandle<()>>,
@@ -184,8 +186,10 @@ pub struct TcpServerStream {
 }
 
 impl TcpServerStream {
-    pub fn new(port: u16) -> Self {
+    pub fn new(stream_id: String, event_bus: EventBus, port: u16) -> Self {
         Self {
+            stream_id,
+            event_bus,
             port,
             client: Arc::new(Mutex::new(None)),
             acceptor_thread: None,
@@ -213,6 +217,8 @@ impl DataStream for TcpServerStream {
         self.stop_flag.store(false, Ordering::SeqCst);
         let stop_flag = self.stop_flag.clone();
         let client = self.client.clone();
+        let stream_id = self.stream_id.clone();
+        let event_bus = self.event_bus.clone();
 
         self.acceptor_thread = Some(thread::spawn(move || {
             while !stop_flag.load(Ordering::Relaxed) {
@@ -229,10 +235,18 @@ impl DataStream for TcpServerStream {
                         };
                         let peer = reader_socket.peer_addr().ok();
                         *client.lock().unwrap() = Some(socket);
+                        if let Some(peer) = &peer {
+                            event_bus.publish(Event::PeerConnected {
+                                stream_id: stream_id.clone(),
+                                peer: peer.to_string(),
+                            });
+                        }
 
                         let tx = tx.clone();
                         let stop_flag = stop_flag.clone();
                         let client = client.clone();
+                        let stream_id = stream_id.clone();
+                        let event_bus = event_bus.clone();
                         thread::spawn(move || {
                             let mut buf = [0u8; READ_BUF_SIZE];
                             loop {
@@ -255,6 +269,9 @@ impl DataStream for TcpServerStream {
                             let mut guard = client.lock().unwrap();
                             if guard.as_ref().and_then(|s| s.peer_addr().ok()) == peer {
                                 *guard = None;
+                                event_bus.publish(Event::PeerDisconnected {
+                                    stream_id: stream_id.clone(),
+                                });
                             }
                         });
                     }
@@ -449,7 +466,7 @@ mod tests {
     // accept/read/write/close path rather than just error branches.
     #[test]
     fn tcp_client_and_server_round_trip() {
-        let mut server = TcpServerStream::new(0);
+        let mut server = TcpServerStream::new("server".to_string(), EventBus::new(), 0);
         server.open().unwrap();
         let port = server.port;
 

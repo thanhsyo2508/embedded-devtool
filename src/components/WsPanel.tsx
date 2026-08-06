@@ -4,6 +4,7 @@ import type { TabState } from '../state/tabsStore'
 import { useWsStore, type WsFrameRecord } from '../state/wsStore'
 import { decodeText, looksBinary, toHexDump } from '../lib/payloadFormat'
 import { relativeTime } from '../lib/relativeTime'
+import { ProtocolSendBar } from './ProtocolSendBar'
 import { TrashIcon } from './icons'
 
 // Stable reference for "no frames yet" — see the MqttPanel blank-screen bug
@@ -15,24 +16,13 @@ export function WsPanel({ tab }: { tab: TabState }) {
   const { t } = useTranslation()
   const frames = useWsStore((s) => s.framesByTab[tab.id] ?? EMPTY_FRAMES)
   const clearFrames = useWsStore((s) => s.clearFrames)
-  const sendText = useWsStore((s) => s.sendText)
   const [view, setView] = useState<'auto' | 'hex'>('auto')
   const [now, setNow] = useState(() => Date.now())
-  const [text, setText] = useState('')
-  const [sending, setSending] = useState(false)
 
   useEffect(() => {
     const interval = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(interval)
   }, [])
-
-  const handleSend = () => {
-    if (text.length === 0) return
-    setSending(true)
-    void sendText(tab.id, text)
-      .then(() => setText(''))
-      .finally(() => setSending(false))
-  }
 
   return (
     <div className="ws-panel">
@@ -79,23 +69,7 @@ export function WsPanel({ tab }: { tab: TabState }) {
         )}
       </div>
 
-      <div className="ws-send-text">
-        <input
-          type="text"
-          value={text}
-          placeholder={t('ws.sendTextPlaceholder')}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && handleSend()}
-          disabled={tab.status !== 'open'}
-        />
-        <button
-          type="button"
-          onClick={handleSend}
-          disabled={tab.status !== 'open' || text.length === 0 || sending}
-        >
-          {t('ws.sendText')}
-        </button>
-      </div>
+      <ProtocolSendBar tab={tab} kind="ws" />
     </div>
   )
 }

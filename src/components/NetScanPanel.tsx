@@ -1,6 +1,11 @@
 import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useNetScanStore, type NetScanRow } from '../state/netScanStore'
+import {
+  SCAN_TIMEOUT_MS_MAX,
+  SCAN_TIMEOUT_MS_MIN,
+  useNetScanStore,
+  type NetScanRow,
+} from '../state/netScanStore'
 import { DeepScanModal } from './DeepScanModal'
 import { GlobeIcon, RefreshIcon, SearchIcon, XIcon } from './icons'
 import { Spinner } from './Spinner'
@@ -16,10 +21,12 @@ export function NetScanPanel({ onClose }: { onClose: () => void }) {
   const cidr = useNetScanStore((s) => s.cidr)
   const scanning = useNetScanStore((s) => s.scanning)
   const rows = useNetScanStore((s) => s.rows)
+  const timeoutMs = useNetScanStore((s) => s.timeoutMs)
   const wireEventsOnce = useNetScanStore((s) => s.wireEventsOnce)
   const loadCommonPorts = useNetScanStore((s) => s.loadCommonPorts)
   const detectSubnet = useNetScanStore((s) => s.detectSubnet)
   const setCidr = useNetScanStore((s) => s.setCidr)
+  const setTimeoutMs = useNetScanStore((s) => s.setTimeoutMs)
   const startScan = useNetScanStore((s) => s.startScan)
   const openDeepScan = useNetScanStore((s) => s.openDeepScan)
   const deepScanIp = useNetScanStore((s) => s.deepScanIp)
@@ -57,25 +64,38 @@ export function NetScanPanel({ onClose }: { onClose: () => void }) {
             </button>
           </div>
 
-          <div className="field-row">
-            <input
-              type="text"
-              className="mono"
-              value={cidr}
-              placeholder="192.168.1.0/24"
-              onChange={(e) => setCidr(e.target.value)}
-            />
-            <button
-              type="button"
-              className="icon-button"
-              title={t('netScan.detectSubnet')}
-              onClick={() => void detectSubnet()}
-            >
-              <RefreshIcon />
-            </button>
-            <button type="button" disabled={scanning || !cidr} onClick={() => void startScan()}>
-              {scanning && <Spinner />} {scanning ? t('netScan.scanning') : t('netScan.scan')}
-            </button>
+          <div className="netscan-controls">
+            <div className="field-row netscan-cidr-row">
+              <input
+                type="text"
+                className="mono"
+                value={cidr}
+                placeholder="192.168.1.0/24"
+                onChange={(e) => setCidr(e.target.value)}
+              />
+              <button
+                type="button"
+                className="icon-button"
+                title={t('netScan.detectSubnet')}
+                onClick={() => void detectSubnet()}
+              >
+                <RefreshIcon />
+              </button>
+              <button type="button" disabled={scanning || !cidr} onClick={() => void startScan()}>
+                {scanning && <Spinner />} {scanning ? t('netScan.scanning') : t('netScan.scan')}
+              </button>
+            </div>
+            <label className="netscan-timeout" title={t('netScan.timeoutHint')}>
+              <span className="field-caption">{t('netScan.timeout')}</span>
+              <input
+                type="number"
+                min={SCAN_TIMEOUT_MS_MIN}
+                max={SCAN_TIMEOUT_MS_MAX}
+                step={100}
+                value={timeoutMs}
+                onChange={(e) => setTimeoutMs(Number(e.target.value))}
+              />
+            </label>
           </div>
 
           <div className="netscan-table-wrap">

@@ -163,7 +163,10 @@ function App() {
   // Scales the whole UI (text, icons, spacing) via CSS zoom on the app
   // root, not just the monitor's log text — for users who find the default
   // size too small overall, with a wider range than the 3-step Font Size
-  // preset above.
+  // preset above. Live during the Settings drag (this runs on every tick);
+  // that's fine because the Settings overlay itself lives OUTSIDE `.app`
+  // (see the mount point near the end of render), so only the app behind
+  // it re-zooms, not the slider under the cursor.
   useEffect(() => {
     document.documentElement.style.setProperty('--ui-scale', `${uiScale}%`)
   }, [uiScale])
@@ -760,129 +763,144 @@ function App() {
   ])
 
   return (
-    <div className="app">
-      <div className="app-topbar">
-        <div className="app-topbar-spacer" />
-        <div className="topbar-group">
-          <RecentConnectionsMenu onReconnect={(recent) => void handleReconnectRecent(recent)} />
+    <>
+      <div className="app">
+        <div className="app-topbar">
+          <div className="app-topbar-spacer" />
+          <div className="topbar-group">
+            <RecentConnectionsMenu onReconnect={(recent) => void handleReconnectRecent(recent)} />
+          </div>
+          <div className="topbar-group">
+            <button
+              type="button"
+              className="icon-button settings-trigger"
+              aria-label={t('app.topbar.openProject')}
+              title={t('app.topbar.openProjectTitle')}
+              onClick={() => void handleOpenProject()}
+            >
+              <FolderIcon />
+            </button>
+            <button
+              type="button"
+              className="icon-button settings-trigger"
+              aria-label={t('app.topbar.saveProject')}
+              title={t('app.topbar.saveProjectTitle')}
+              disabled={!hasAnyTabs}
+              onClick={() => void handleSaveProject()}
+            >
+              <DiskIcon />
+            </button>
+          </div>
+          <div className="topbar-group">
+            <button
+              type="button"
+              className={`icon-button settings-trigger ${plotVisible ? 'on' : ''}`}
+              aria-label={t('app.topbar.plotter')}
+              title={t('app.topbar.plotterTitle')}
+              onClick={() => setPlotVisible(!plotVisible)}
+            >
+              <ChartIcon />
+            </button>
+          </div>
+          <div className="topbar-group">
+            <button
+              type="button"
+              className="icon-button settings-trigger"
+              aria-label={t('app.topbar.flashEsp32')}
+              title={t('app.topbar.flashEsp32Title')}
+              onClick={() => setShowFlash(true)}
+            >
+              <ZapIcon />
+            </button>
+            <button
+              type="button"
+              className="icon-button settings-trigger"
+              aria-label={t('app.topbar.networkScanner')}
+              title={t('app.topbar.networkScanner')}
+              onClick={() => setShowNetScan(true)}
+            >
+              <GlobeIcon />
+            </button>
+            <button
+              type="button"
+              className="icon-button settings-trigger"
+              aria-label={t('app.topbar.ftp')}
+              title={t('app.topbar.ftp')}
+              onClick={() => setShowFtp(true)}
+            >
+              <ServerIcon />
+            </button>
+            <button
+              type="button"
+              className="icon-button settings-trigger"
+              aria-label={t('app.topbar.plugins')}
+              title={t('app.topbar.plugins')}
+              onClick={() => setShowPlugins(true)}
+            >
+              <PuzzleIcon />
+            </button>
+          </div>
+          <div className="topbar-group">
+            <button
+              type="button"
+              className="icon-button settings-trigger"
+              aria-label={t('commandPalette.open')}
+              title={t('commandPalette.openTitle')}
+              onClick={() => setShowPalette(true)}
+            >
+              <CommandIcon />
+            </button>
+            <NotificationBell />
+            <button
+              type="button"
+              className="icon-button settings-trigger"
+              aria-label={t('app.topbar.settings')}
+              title={t('app.topbar.settingsTitle')}
+              onClick={() => setShowSettings(true)}
+            >
+              <GearIcon />
+            </button>
+          </div>
         </div>
-        <div className="topbar-group">
-          <button
-            type="button"
-            className="icon-button settings-trigger"
-            aria-label={t('app.topbar.openProject')}
-            title={t('app.topbar.openProjectTitle')}
-            onClick={() => void handleOpenProject()}
-          >
-            <FolderIcon />
-          </button>
-          <button
-            type="button"
-            className="icon-button settings-trigger"
-            aria-label={t('app.topbar.saveProject')}
-            title={t('app.topbar.saveProjectTitle')}
-            disabled={!hasAnyTabs}
-            onClick={() => void handleSaveProject()}
-          >
-            <DiskIcon />
-          </button>
-        </div>
-        <div className="topbar-group">
-          <button
-            type="button"
-            className={`icon-button settings-trigger ${plotVisible ? 'on' : ''}`}
-            aria-label={t('app.topbar.plotter')}
-            title={t('app.topbar.plotterTitle')}
-            onClick={() => setPlotVisible(!plotVisible)}
-          >
-            <ChartIcon />
-          </button>
-        </div>
-        <div className="topbar-group">
-          <button
-            type="button"
-            className="icon-button settings-trigger"
-            aria-label={t('app.topbar.flashEsp32')}
-            title={t('app.topbar.flashEsp32Title')}
-            onClick={() => setShowFlash(true)}
-          >
-            <ZapIcon />
-          </button>
-          <button
-            type="button"
-            className="icon-button settings-trigger"
-            aria-label={t('app.topbar.networkScanner')}
-            title={t('app.topbar.networkScanner')}
-            onClick={() => setShowNetScan(true)}
-          >
-            <GlobeIcon />
-          </button>
-          <button
-            type="button"
-            className="icon-button settings-trigger"
-            aria-label={t('app.topbar.ftp')}
-            title={t('app.topbar.ftp')}
-            onClick={() => setShowFtp(true)}
-          >
-            <ServerIcon />
-          </button>
-          <button
-            type="button"
-            className="icon-button settings-trigger"
-            aria-label={t('app.topbar.plugins')}
-            title={t('app.topbar.plugins')}
-            onClick={() => setShowPlugins(true)}
-          >
-            <PuzzleIcon />
-          </button>
-        </div>
-        <div className="topbar-group">
-          <button
-            type="button"
-            className="icon-button settings-trigger"
-            aria-label={t('commandPalette.open')}
-            title={t('commandPalette.openTitle')}
-            onClick={() => setShowPalette(true)}
-          >
-            <CommandIcon />
-          </button>
-          <NotificationBell />
-          <button
-            type="button"
-            className="icon-button settings-trigger"
-            aria-label={t('app.topbar.settings')}
-            title={t('app.topbar.settingsTitle')}
-            onClick={() => setShowSettings(true)}
-          >
-            <GearIcon />
-          </button>
+        <div className="workspace">
+          <div className="pane-tree">
+            <PaneView node={layoutRoot} onAddClick={() => setShowConnect(true)} />
+          </div>
+          {plotVisible && (
+            <>
+              <WorkspaceResizer />
+              <PlotDock />
+            </>
+          )}
+          {showConnect && (
+            <ConnectPanel
+              onConnected={(tabId) => {
+                openTabInFocusedPane(tabId)
+                setShowConnect(false)
+              }}
+              onCancel={hasAnyTabs ? () => setShowConnect(false) : undefined}
+            />
+          )}
         </div>
       </div>
-      <div className="workspace">
-        <div className="pane-tree">
-          <PaneView node={layoutRoot} onAddClick={() => setShowConnect(true)} />
-        </div>
-        {plotVisible && (
-          <>
-            <WorkspaceResizer />
-            <PlotDock />
-          </>
-        )}
-        {showConnect && (
-          <ConnectPanel
-            onConnected={(tabId) => {
-              openTabInFocusedPane(tabId)
-              setShowConnect(false)
-            }}
-            onCancel={hasAnyTabs ? () => setShowConnect(false) : undefined}
-          />
-        )}
-      </div>
+      {/* Fixed-position chrome that must live OUTSIDE the zoomed `.app`
+          root. `zoom` re-scales its whole subtree and creates a stacking
+          context at non-100% values, so a `position: fixed` child inside
+          `.app` would (a) grow/shrink as if the viewport were scaled — the
+          UI-scale slider itself (and its overlay's close button) drift under
+          the cursor mid-drag when the slider changes `--ui-scale` live — and
+          (b) end up beneath any overlay mounted here in the root stacking
+          context. Mounted as siblings of `.app` (which is height:100%, so
+          their `inset:0` still matches the viewport exactly), they stay a
+          constant size while the app behind re-zooms as a live preview, and
+          the toast stack (z-index 100) reliably paints above every overlay. */}
       {showSettings && <SettingsPanel onClose={() => setShowSettings(false)} />}
       {showFlash && <FlashPanel onClose={() => setShowFlash(false)} />}
       {showNetScan && <NetScanPanel onClose={() => setShowNetScan(false)} />}
       {showFtp && <FtpPanel onClose={() => setShowFtp(false)} />}
       {showPlugins && <PluginLibraryPanel onClose={() => setShowPlugins(false)} />}
+      {showLogCompare && <LogComparePanel onClose={() => setShowLogCompare(false)} />}
+      {showBroadcast && <BroadcastSendPanel onClose={() => setShowBroadcast(false)} />}
       {showPalette && (
         <CommandPalette commands={paletteCommands} onClose={() => setShowPalette(false)} />
       )}
@@ -897,11 +915,9 @@ function App() {
         />
       )}
       {showShortcuts && <ShortcutOverlay onClose={() => setShowShortcuts(false)} />}
-      {showLogCompare && <LogComparePanel onClose={() => setShowLogCompare(false)} />}
-      {showBroadcast && <BroadcastSendPanel onClose={() => setShowBroadcast(false)} />}
       {!onboardingDone && <OnboardingScreen onDismiss={() => setOnboardingDone(true)} />}
       <ToastStack />
-    </div>
+    </>
   )
 }
 

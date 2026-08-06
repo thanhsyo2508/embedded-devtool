@@ -321,6 +321,12 @@ impl DataStream for WsServerStream {
                         }
                         let peer = ws.get_ref().peer_addr().ok();
                         *client.lock().unwrap() = Some(ws);
+                        if let Some(peer) = &peer {
+                            event_bus.publish(Event::PeerConnected {
+                                stream_id: stream_id.clone(),
+                                peer: peer.to_string(),
+                            });
+                        }
 
                         let tx = tx.clone();
                         let stop_flag = stop_flag.clone();
@@ -359,6 +365,9 @@ impl DataStream for WsServerStream {
                             let mut guard = client.lock().unwrap();
                             if guard.as_ref().and_then(|ws| ws.get_ref().peer_addr().ok()) == peer {
                                 *guard = None;
+                                event_bus.publish(Event::PeerDisconnected {
+                                    stream_id: stream_id.clone(),
+                                });
                             }
                         });
                     }

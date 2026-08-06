@@ -11,7 +11,13 @@ import {
 
 const MAIN_SCAN_ID = 'netscan-main'
 const DEEP_SCAN_ID = 'netscan-deep'
-const TIMEOUT_MS = 400
+
+/** Default connect timeout per port attempt. The backend clamps to
+ * 100..5_000 ms; the UI exposes this as a "Timeout (ms)" number field so
+ * slow targets can be given more time and fast LANs can be swept quicker. */
+export const SCAN_TIMEOUT_MS_MIN = 100
+export const SCAN_TIMEOUT_MS_MAX = 5000
+export const SCAN_TIMEOUT_MS_DEFAULT = 400
 
 export interface NetScanRow {
   ip: string
@@ -27,6 +33,12 @@ interface NetScanState {
   rows: Record<string, NetScanRow>
   eventsWired: boolean
 
+  /** Connect timeout (ms) for each port attempt — user-configurable so
+   * fast LANs can sweep quicker and slow devices aren't missed. Clamped
+   * to [SCAN_TIMEOUT_MS_MIN, SCAN_TIMEOUT_MS_MAX]; the backend also
+   * clamps to 100..5000 defensively. */
+  timeoutMs: number
+
   deepScanIp: string | null
   deepScanFrom: number
   deepScanTo: number
@@ -37,6 +49,7 @@ interface NetScanState {
   loadCommonPorts: () => Promise<void>
   detectSubnet: () => Promise<void>
   setCidr: (cidr: string) => void
+  setTimeoutMs: (v: number) => void
   startScan: () => Promise<void>
   openDeepScan: (ip: string) => void
   closeDeepScan: () => void
@@ -54,6 +67,7 @@ export const useNetScanStore = create<NetScanState>((set, get) => ({
   scanning: false,
   rows: {},
   eventsWired: false,
+  timeoutMs: SCAN_TIMEOUT_MS_DEFAULT,
 
   deepScanIp: null,
   deepScanFrom: 1,
@@ -115,8 +129,13 @@ export const useNetScanStore = create<NetScanState>((set, get) => ({
 
   setCidr: (cidr) => set({ cidr }),
 
+  setTimeoutMs: (timeoutMs) =>
+    set({
+      timeoutMs: Math.min(SCAN_TIMEOUT_MS_MAX, Math.max(SCAN_TIMEOUT_MS_MIN, timeoutMs)),
+    }),
+
   startScan: async () => {
-    const { cidr, commonPorts } = get()
+    const { cidr, commonPorts, timeoutMs } = get()
     if (!cidr) return
     set({ scanning: true, rows: {} })
     try {
@@ -124,7 +143,7 @@ export const useNetScanStore = create<NetScanState>((set, get) => ({
         MAIN_SCAN_ID,
         cidr,
         commonPorts.map(([port]) => port),
-        TIMEOUT_MS,
+        timeoutMs,
       )
     } catch {
       set({ scanning: false })
@@ -136,11 +155,11 @@ export const useNetScanStore = create<NetScanState>((set, get) => ({
   setDeepScanRange: (deepScanFrom, deepScanTo) => set({ deepScanFrom, deepScanTo }),
 
   runDeepScan: async () => {
-    const { deepScanIp, deepScanFrom, deepScanTo } = get()
+    const { deepScanIp, deepScanFrom, deepScanTo, timeoutMs } = get()
     if (!deepScanIp) return
     set({ deepScanScanning: true, deepScanHits: [] })
     try {
-      await startDeepScan(DEEP_SCAN_ID, deepScanIp, deepScanFrom, deepScanTo, TIMEOUT_MS)
+      await startDeepScan(DEEP_SCAN_ID, deepScanIp, deepScanFrom, deepScanTo, timeoutMs)
     } catch {
       set({ deepScanScanning: false })
     }
