@@ -6,6 +6,29 @@
 
 ## Unreleased
 
+- **Fixed the SWD/RTT connect freezing the app on a blank white screen.**
+  Opening a debug probe used to block the app's main thread for up to 10
+  seconds while the probe attach handshake ran — the whole window went
+  white and unresponsive until an F5 reload. The probe open/attach now runs
+  off the main thread, so the app stays responsive while it waits (and the
+  connect dialog keeps its spinner). Also, if a probe can't be opened the
+  error now surfaces in the connect dialog instead of just a raw
+  "failed to open probe" — and the Connect button stays disabled until a
+  probe is actually attached, so trying to connect with no probe (or "Auto"
+  with nothing plugged in) no longer attempts a doomed open.
+- **Download multiple SFTP files at once.** Ctrl/Cmd-click (toggle one) or
+  Shift-click (range) to multi-select files in the SFTP tree, then
+  "Download…" into a destination folder — same-batch name collisions get
+  auto-numbered instead of overwriting each other. Downloads run through a
+  visible queue with per-item progress and speed; unlike FTP, SFTP needs no
+  second connection to go in parallel, so up to 3 files transfer at once
+  over the existing SSH session automatically. Queued-but-not-started items
+  can be dropped before they begin (a genuinely in-flight SFTP download has
+  no cancel mechanism like FTP's abort command, so it runs to completion).
+- **Find & Replace in the remote file editors.** The SFTP and FTP editors'
+  Ctrl+F find bar now has a Replace mode (Ctrl+H, or the ⤾ toggle in the
+  bar): replace just the current match or all of them at once, case-
+  insensitively.
 - **Added a startup splash screen** to cover the blank white flash while
   the app's window opens and its interface loads — the logo, with a gentle
   pulse animation, fades out once the interface is actually ready.

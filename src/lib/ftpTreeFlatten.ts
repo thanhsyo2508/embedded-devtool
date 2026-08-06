@@ -1,11 +1,20 @@
-import type { FtpEntry } from '../api/ftp'
+/** The minimal entry shape both the FTP and SFTP trees' listings satisfy
+ * (`FtpEntry`/`SftpEntry`) — this module is deliberately shared between the
+ * two protocols (see the `FtpTreeSidebar.tsx` comment on cross-protocol
+ * reuse), so it types against the structural intersection rather than
+ * importing either concrete type. */
+interface TreeEntryLike {
+  name: string
+  path: string
+  isDir: boolean
+}
 
 /** Client-side only, over whatever's already been fetched — folders are
  * never hidden by a query (so the tree stays navigable while typing) —
  * only non-matching files get filtered out. Shared by `FtpTreeSidebar.tsx`
- * (what it renders) and `flattenVisibleFtpEntries` below (what shift-range
- * selection walks) so the two can never drift apart. */
-export function filterFtpEntries(entries: FtpEntry[], query: string): FtpEntry[] {
+ * and `SftpTreeSidebar.tsx` (what they render) and `flattenVisibleFtpEntries`
+ * below (what shift-range selection walks) so the two can never drift apart. */
+export function filterFtpEntries<T extends TreeEntryLike>(entries: T[], query: string): T[] {
   if (!query) return entries
   return entries.filter((e) => e.isDir || e.name.toLowerCase().includes(query))
 }
@@ -16,7 +25,7 @@ export interface FlattenedFtpEntry {
 }
 
 interface FtpTreeNodeLike {
-  entries: FtpEntry[] | null
+  entries: TreeEntryLike[] | null
 }
 
 /** Depth-first, currently-visible order of every row the tree actually
@@ -24,13 +33,13 @@ interface FtpTreeNodeLike {
  * expanded-check) — the only coherent basis for a shift-click range in a
  * tree, since the picked range must match what the user can see. */
 export function flattenVisibleFtpEntries(
-  rootEntries: FtpEntry[],
+  rootEntries: TreeEntryLike[],
   nodes: Record<string, FtpTreeNodeLike | undefined>,
   expanded: Set<string>,
   filter: string,
 ): FlattenedFtpEntry[] {
   const out: FlattenedFtpEntry[] = []
-  const walk = (entries: FtpEntry[]) => {
+  const walk = (entries: TreeEntryLike[]) => {
     for (const entry of filterFtpEntries(entries, filter)) {
       out.push({ path: entry.path, isDir: entry.isDir })
       if (entry.isDir && expanded.has(entry.path)) {

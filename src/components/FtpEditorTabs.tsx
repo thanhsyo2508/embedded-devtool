@@ -89,6 +89,7 @@ function EditorGroupPane({
   const activeTabId = useTabsStore((s) => s.activeTabId)
   const [wordWrap, setWordWrap] = useState(false)
   const [showFind, setShowFind] = useState(false)
+  const [findReplaceMode, setFindReplaceMode] = useState(false)
   const [findQuery, setFindQuery] = useState('')
   const [currentMatchIndex, setCurrentMatchIndex] = useState<number | undefined>(undefined)
   const [cursorPos, setCursorPos] = useState({ line: 1, col: 1 })
@@ -107,6 +108,7 @@ function EditorGroupPane({
     setTrackedFilePath(activeFile?.path)
     setCursorPos({ line: 1, col: 1 })
     setShowFind(false)
+    setFindReplaceMode(false)
     setFindQuery('')
     setCurrentMatchIndex(undefined)
   }
@@ -121,6 +123,10 @@ function EditorGroupPane({
       } else if ((e.ctrlKey || e.metaKey) && e.key === 'f') {
         e.preventDefault()
         setShowFind(true)
+      } else if ((e.ctrlKey || e.metaKey) && e.key === 'h') {
+        e.preventDefault()
+        setShowFind(true)
+        setFindReplaceMode(true)
       }
     }
     window.addEventListener('keydown', handleKeyDown)
@@ -406,8 +412,11 @@ function EditorGroupPane({
                   onJump={jumpToMatch}
                   onQueryChange={setFindQuery}
                   onCurrentIndexChange={setCurrentMatchIndex}
+                  onApplyReplacement={(next) => setFileContent(tab.id, activeFile.path, next)}
+                  initialReplace={findReplaceMode}
                   onClose={() => {
                     setShowFind(false)
+                    setFindReplaceMode(false)
                     setFindQuery('')
                     setCurrentMatchIndex(undefined)
                   }}

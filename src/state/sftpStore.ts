@@ -15,6 +15,7 @@ import {
   sftpWriteFile,
   type SftpEntry,
 } from '../api/sftp'
+import { resolveQueueDestinations } from '../lib/ftpDownloadQueue'
 import i18n from '../i18n'
 import { useToastStore } from './toastStore'
 
@@ -63,7 +64,31 @@ export interface SftpTransferProgress {
   operation: 'upload' | 'download'
   transferred: number
   total: number
+  bytesPerSec: number
 }
+
+/** One entry in a tab's batch-download queue (multi-select → "Download N
+ * selected…"). Unlike `SftpTransferProgress` (the single right-click
+ * "Download…" bar), there can be several of these at once — the backend
+ * (`SftpManager`) multiplexes concurrent SFTP requests over one SSH
+ * connection, so up to `MAX_CONCURRENT_DOWNLOADS` run in parallel with no
+ * second connection (that's FTP's problem; SFTP doesn't share it). */
+export interface SftpQueueItem {
+  id: string
+  remotePath: string
+  name: string
+  localPath: string
+  status: 'pending' | 'active' | 'done' | 'error' | 'cancelled'
+  transferred: number
+  total: number
+  bytesPerSec: number
+  error: string | null
+}
+
+/** The backend has no per-transfer cancel for SFTP (FTP's ABOR-based
+ * `ftp_cancel_transfer` doesn't exist here), so a batch runs at most this
+ * many downloads concurrently and the rest wait their turn. */
+const MAX_CONCURRENT_DOWNLOADS = 3
 
 interface SftpTabSession {
   connected: boolean
@@ -87,6 +112,10 @@ interface SftpTabSession {
    * one's progress event landed last. Good enough for this app's actual
    * usage (one deliberate upload/download at a time from the tree). */
   transferProgress: SftpTransferProgress | null
+  /** Multi-selected file paths in the tree (files only — folders are never
+   * selectable, see `SftpTreeSidebar.tsx`) for the batch-download action. */
+  selectedPaths: Set<string>
+  downloadQueue: SftpQueueItem[]
 }
 
 const ROOT_PATH = ''
@@ -105,6 +134,8 @@ function emptySession(): SftpTabSession {
     groups: [{ id: INITIAL_GROUP_ID, filePaths: [], activeFilePath: null }],
     activeGroupId: INITIAL_GROUP_ID,
     transferProgress: null,
+    selectedPaths: new Set(),
+    downloadQueue: [],
   }
 }
 
@@ -193,6 +224,20 @@ interface SftpState {
   uploadLocalFile: (tabId: string, parentPath: string, localPath: string) => Promise<void>
   downloadFile: (tabId: string, entry: SftpEntry, localPath: string) => Promise<void>
 
+  toggleSelect: (tabId: string, path: string) => void
+  selectRange: (tabId: string, paths: string[]) => void
+  clearSelection: (tabId: string) => void
+  /** Queues a batch download of `entries` into `destFolder`, then starts as
+   * many as `MAX_CONCURRENT_DOWNLOADS` at once. Skips paths already
+   * `pending`/`active` in the queue. */
+  enqueueDownload: (tabId: string, entries: SftpEntry[], destFolder: string) => void
+  /** Starts the next `pending` items, up to the concurrency cap — called
+   * after enqueueing and after each item completes, to backfill. */
+  processQueue: (tabId: string) => void
+  /** Removes a not-yet-started (`pending`) queue item. Active items can't be
+   * cancelled — the SFTP backend has no per-transfer abort. */
+  cancelQueueItem: (tabId: string, itemId: string) => void
+
   disconnectSession: (tabId: string) => Promise<void>
   disposeSession: (tabId: string) => void
 }
@@ -209,6 +254,28 @@ function patchSession(
   })
 }
 
+// Matches the `TRANSFER_CANCELLED_MARKER` in `ftp/client.rs` — the SFTP
+// backend has no cancel path of its own, but a cancelled *FTP* transfer and
+// this queue share the same event shape, so the marker's meaning is
+// preserved here for future-proofing if SFTP gains an abort.
+const TRANSFER_CANCELLED_MARKER = 'transfer-cancelled'
+
+// Rate isn't carried on the progress event itself (the backend only knows
+// cumulative bytes transferred) — derived here from consecutive samples,
+// keyed by `${tabId}:${remotePath}` so two concurrent queue items (or a
+// queue item and a right-click single download) in the same tab don't
+// clobber each other's rate. Module-level and ephemeral by design, same
+// pattern as ftpTreeStore.ts.
+const transferSpeedSamples = new Map<string, { transferred: number; atMs: number }>()
+
+function sampleTransferSpeed(key: string, transferred: number): number {
+  const now = Date.now()
+  const prev = transferSpeedSamples.get(key)
+  transferSpeedSamples.set(key, { transferred, atMs: now })
+  if (!prev || now <= prev.atMs) return 0
+  return Math.max(0, ((transferred - prev.transferred) / (now - prev.atMs)) * 1000)
+}
+
 export const useSftpStore = create<SftpState>((set, get) => ({
   sessions: {},
   eventsWired: false,
@@ -217,22 +284,80 @@ export const useSftpStore = create<SftpState>((set, get) => ({
     if (get().eventsWired) return
     set({ eventsWired: true })
 
+    // A batch download-queue item shares the same "sftp://transferDone"/
+    // "sftp://transferProgress" event stream as the single right-click
+    // "Download…" — matched by remote path against an `active` queue item so
+    // each concurrent transfer's progress lands on its own queue entry
+    // instead of clobbering the single per-tab `transferProgress` bar.
+    const matchQueueItem = (tabId: string, remotePath: string) =>
+      get().sessions[tabId]?.downloadQueue.find(
+        (q) => q.remotePath === remotePath && q.status === 'active',
+      )
+
     void onSftpTransferDone((event) => {
+      transferSpeedSamples.delete(`${event.id}:${event.remotePath}`)
+      if (!get().sessions[event.id]?.connected) return
+      if (matchQueueItem(event.id, event.remotePath)) {
+        const cancelled = !event.success && event.message.includes(TRANSFER_CANCELLED_MARKER)
+        patchSession(set, event.id, (s) => ({
+          downloadQueue: s.downloadQueue.map((q) =>
+            q.remotePath === event.remotePath && q.status === 'active'
+              ? {
+                  ...q,
+                  status: cancelled ? 'cancelled' : event.success ? 'done' : 'error',
+                  error: cancelled || event.success ? null : event.message,
+                }
+              : q,
+          ),
+        }))
+        get().processQueue(event.id)
+        const queue = get().sessions[event.id]?.downloadQueue ?? []
+        const stillRunning = queue.some((q) => q.status === 'pending' || q.status === 'active')
+        if (!stillRunning && queue.length > 0) {
+          const failed = queue.filter((q) => q.status === 'error').length
+          const cancelledCount = queue.filter((q) => q.status === 'cancelled').length
+          const addToast = useToastStore.getState().addToast
+          if (failed === 0 && cancelledCount === 0) {
+            addToast('success', i18n.t('ftp.tree.queueSummarySuccess', { count: queue.length }))
+          } else if (failed > 0) {
+            addToast(
+              'error',
+              i18n.t('ftp.tree.queueSummaryPartial', { failed, total: queue.length }),
+            )
+          }
+          // Only cancellations, no real errors: no summary toast — the
+          // per-item "Cancelled" label already told the user.
+        }
+        return
+      }
       const addToast = useToastStore.getState().addToast
       if (event.success) {
         addToast('success', event.message)
-      } else {
+      } else if (!event.message.includes(TRANSFER_CANCELLED_MARKER)) {
         addToast('error', i18n.t('toast.sftpTransferError', { message: event.message }))
       }
       patchSession(set, event.id, { transferProgress: null })
     })
 
     void onSftpTransferProgress((event) => {
+      const bytesPerSec = sampleTransferSpeed(`${event.id}:${event.remotePath}`, event.transferred)
+      if (!get().sessions[event.id]?.connected) return
+      if (matchQueueItem(event.id, event.remotePath)) {
+        patchSession(set, event.id, (s) => ({
+          downloadQueue: s.downloadQueue.map((q) =>
+            q.remotePath === event.remotePath && q.status === 'active'
+              ? { ...q, transferred: event.transferred, total: event.total, bytesPerSec }
+              : q,
+          ),
+        }))
+        return
+      }
       patchSession(set, event.id, {
         transferProgress: {
           operation: event.operation,
           transferred: event.transferred,
           total: event.total,
+          bytesPerSec,
         },
       })
     })
@@ -647,6 +772,89 @@ export const useSftpStore = create<SftpState>((set, get) => ({
     )
   },
 
+  toggleSelect: (tabId, path) => {
+    patchSession(set, tabId, (s) => {
+      const selectedPaths = new Set(s.selectedPaths)
+      if (selectedPaths.has(path)) selectedPaths.delete(path)
+      else selectedPaths.add(path)
+      return { selectedPaths }
+    })
+  },
+
+  selectRange: (tabId, paths) => {
+    patchSession(set, tabId, { selectedPaths: new Set(paths) })
+  },
+
+  clearSelection: (tabId) => {
+    patchSession(set, tabId, { selectedPaths: new Set() })
+  },
+
+  enqueueDownload: (tabId, entries, destFolder) => {
+    const session = get().ensureSession(tabId)
+    const queuedPaths = new Set(
+      session.downloadQueue
+        .filter((q) => q.status === 'pending' || q.status === 'active')
+        .map((q) => q.remotePath),
+    )
+    const eligible = entries.filter((e) => !queuedPaths.has(e.path))
+    if (eligible.length === 0) return
+    const destinations = resolveQueueDestinations(eligible, destFolder)
+    const newItems: SftpQueueItem[] = destinations.map((d) => ({
+      id: crypto.randomUUID(),
+      remotePath: d.remotePath,
+      name: d.name,
+      localPath: d.localPath,
+      status: 'pending',
+      transferred: 0,
+      total: 0,
+      bytesPerSec: 0,
+      error: null,
+    }))
+    patchSession(set, tabId, (s) => ({ downloadQueue: [...s.downloadQueue, ...newItems] }))
+    get().clearSelection(tabId)
+    get().processQueue(tabId)
+  },
+
+  processQueue: (tabId) => {
+    const session = get().sessions[tabId]
+    if (!session) return
+    const activeCount = session.downloadQueue.filter((q) => q.status === 'active').length
+    const pending = session.downloadQueue.filter((q) => q.status === 'pending')
+    const toStart = pending.slice(0, Math.max(0, MAX_CONCURRENT_DOWNLOADS - activeCount))
+    if (toStart.length === 0) return
+    const startingIds = new Set(toStart.map((q) => q.id))
+    patchSession(set, tabId, (s) => ({
+      downloadQueue: s.downloadQueue.map((q) =>
+        startingIds.has(q.id) ? { ...q, status: 'active' } : q,
+      ),
+    }))
+    for (const item of toStart) {
+      void sftpDownload(tabId, item.remotePath, item.localPath).catch((err) => {
+        patchSession(set, tabId, (s) => ({
+          downloadQueue: s.downloadQueue.map((q) =>
+            q.id === item.id ? { ...q, status: 'error', error: String(err) } : q,
+          ),
+        }))
+      })
+    }
+  },
+
+  cancelQueueItem: (tabId, itemId) => {
+    const session = get().sessions[tabId]
+    const item = session?.downloadQueue.find((q) => q.id === itemId)
+    if (!item) return
+    if (item.status === 'pending') {
+      // Never started — nothing running on the backend to cancel, just
+      // drop it from the queue.
+      patchSession(set, tabId, (s) => ({
+        downloadQueue: s.downloadQueue.filter((q) => q.id !== itemId),
+      }))
+    }
+    // Active items can't be cancelled (the SFTP backend has no per-transfer
+    // abort, unlike FTP's ABOR-based `ftp_cancel_transfer`) — deliberately a
+    // no-op so the UI doesn't offer a button that can't do anything.
+  },
+
   disconnectSession: async (tabId) => {
     await sftpDisconnect(tabId).catch(() => {})
     patchSession(set, tabId, {
@@ -654,6 +862,8 @@ export const useSftpStore = create<SftpState>((set, get) => ({
       connecting: false,
       nodes: {},
       expanded: new Set(),
+      selectedPaths: new Set(),
+      downloadQueue: [],
     })
   },
 

@@ -1753,14 +1753,27 @@ fn ssh_resize(
 /// global/static variables (see `rtt_watch_variable`) over the same
 /// connection. `probe_serial` picks a specific attached probe;
 /// unspecified opens whichever `list_swd_probes` returns first.
+///
+/// Async on purpose: opening + attaching to a probe are synchronous
+/// `probe-rs` calls with no timeout of their own (the stream bounds them
+/// with its own `ATTACH_TIMEOUT`), so this runs them on a blocking thread
+/// rather than holding Tauri's IPC thread — a sync command that blocks here
+/// would freeze the whole app (white screen) for the duration.
 #[tauri::command]
-fn open_rtt(
-    network: tauri::State<Arc<NetworkManager>>,
+async fn open_rtt(
+    network: tauri::State<'_, Arc<NetworkManager>>,
     id: String,
     probe_serial: Option<String>,
     chip: String,
 ) -> Result<(), String> {
-    network.open_rtt(id, probe_serial, chip)
+    let network = network.inner().clone();
+    // spawn_blocking: the probe open + attach are blocking probe-rs calls
+    // (bounded by the stream's own ATTACH_TIMEOUT), so they run off the IPC
+    // thread. Awaiting the handle still lets ConnectPanel's openTab catch the
+    // real error and surface it — the UI just stays responsive meanwhile.
+    tauri::async_runtime::spawn_blocking(move || network.open_rtt(id, probe_serial, chip))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Lists every currently attached debug probe — read-only, safe to poll
@@ -2287,6 +2300,7 @@ async fn sftp_rename(
 #[serde(rename_all = "camelCase")]
 struct SftpTransferDoneEvent {
     id: String,
+    remote_path: String,
     operation: &'static str,
     success: bool,
     message: String,
@@ -2296,6 +2310,7 @@ struct SftpTransferDoneEvent {
 #[serde(rename_all = "camelCase")]
 struct SftpTransferProgressEvent {
     id: String,
+    remote_path: String,
     operation: &'static str,
     transferred: u64,
     total: u64,
@@ -2320,12 +2335,14 @@ async fn sftp_download(
     tokio::spawn(async move {
         let progress_app = app.clone();
         let progress_id = id.clone();
+        let progress_remote = remote_path.clone();
         let (success, message) = match manager
             .download(&id, &remote_path, &local_path, move |transferred, total| {
                 let _ = progress_app.emit(
                     "sftp://transferProgress",
                     SftpTransferProgressEvent {
                         id: progress_id.clone(),
+                        remote_path: progress_remote.clone(),
                         operation: "download",
                         transferred,
                         total,
@@ -2341,6 +2358,7 @@ async fn sftp_download(
             "sftp://transferDone",
             SftpTransferDoneEvent {
                 id,
+                remote_path,
                 operation: "download",
                 success,
                 message,
@@ -2362,12 +2380,14 @@ async fn sftp_upload(
     tokio::spawn(async move {
         let progress_app = app.clone();
         let progress_id = id.clone();
+        let progress_remote = remote_path.clone();
         let (success, message) = match manager
             .upload(&id, &local_path, &remote_path, move |transferred, total| {
                 let _ = progress_app.emit(
                     "sftp://transferProgress",
                     SftpTransferProgressEvent {
                         id: progress_id.clone(),
+                        remote_path: progress_remote.clone(),
                         operation: "upload",
                         transferred,
                         total,
@@ -2383,6 +2403,7 @@ async fn sftp_upload(
             "sftp://transferDone",
             SftpTransferDoneEvent {
                 id,
+                remote_path,
                 operation: "upload",
                 success,
                 message,

@@ -78,6 +78,7 @@ export type SftpTransferOperation = 'download' | 'upload'
 
 export interface SftpTransferDoneEvent {
   id: string
+  remotePath: string
   operation: SftpTransferOperation
   success: boolean
   message: string
@@ -91,6 +92,7 @@ export function onSftpTransferDone(
 
 export interface SftpTransferProgressEvent {
   id: string
+  remotePath: string
   operation: SftpTransferOperation
   transferred: number
   total: number

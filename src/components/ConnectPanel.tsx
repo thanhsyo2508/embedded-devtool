@@ -578,7 +578,7 @@ export function ConnectPanel({
                 : target === 'ftp'
                   ? Boolean(ftpHost) && Boolean(ftpUsername)
                   : target === 'rtt'
-                    ? Boolean(chip)
+                    ? Boolean(chip) && (probes.length > 0 || Boolean(probeSerial))
                     : true
 
   const selected = ports.find((p) => p.portName === portName) ?? null

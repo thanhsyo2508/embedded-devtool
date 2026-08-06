@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { open, save } from '@tauri-apps/plugin-dialog'
 import { writeText } from '@tauri-apps/plugin-clipboard-manager'
@@ -6,8 +6,14 @@ import type { TabState } from '../state/tabsStore'
 import { DEFAULT_SFTP_SESSION, formatBytes, useSftpStore } from '../state/sftpStore'
 import { useToastStore } from '../state/toastStore'
 import { openSshPathInVscode, type SftpEntry } from '../api/sftp'
+import {
+  filterFtpEntries,
+  flattenVisibleFtpEntries,
+  ftpFileRangeBetween,
+  type FlattenedFtpEntry,
+} from '../lib/ftpTreeFlatten'
 import { ContextMenu, type ContextMenuItem } from './ContextMenu'
-import { ChevronDownIcon, CodeIcon, FolderIcon, RefreshIcon } from './icons'
+import { ChevronDownIcon, CodeIcon, FolderIcon, RefreshIcon, XIcon } from './icons'
 
 const ROOT_PATH = ''
 
@@ -42,25 +48,35 @@ function TreeRow({
   depth,
   onMenu,
   filter,
+  flattened,
+  rangeAnchor,
+  onSetAnchor,
 }: {
   tab: TabState
   entry: SftpEntry
   depth: number
   onMenu: (e: React.MouseEvent, parentPath: string, entry: SftpEntry) => void
   filter: string
+  flattened: FlattenedFtpEntry[]
+  rangeAnchor: string | null
+  onSetAnchor: (path: string) => void
 }) {
   const session = useSftpStore((s) => s.sessions[tab.id]) ?? DEFAULT_SFTP_SESSION
   const toggleNode = useSftpStore((s) => s.toggleNode)
   const openFile = useSftpStore((s) => s.openFile)
   const rename = useSftpStore((s) => s.rename)
+  const toggleSelect = useSftpStore((s) => s.toggleSelect)
+  const selectRange = useSftpStore((s) => s.selectRange)
+  const clearSelection = useSftpStore((s) => s.clearSelection)
   const isExpanded = session.expanded.has(entry.path)
   const node = session.nodes[entry.path]
-  const children = node?.entries ? filterEntries(node.entries, filter) : null
+  const children = node?.entries ? filterFtpEntries(node.entries, filter) : null
+  const isSelected = session.selectedPaths.has(entry.path)
 
   return (
     <>
       <div
-        className={`sftp-tree-row ${session.groups.some((g) => g.activeFilePath === entry.path) ? 'on' : ''}`}
+        className={`sftp-tree-row ${session.groups.some((g) => g.activeFilePath === entry.path) ? 'on' : ''} ${isSelected ? 'selected' : ''}`}
         style={{ paddingLeft: `${depth * 16 + 6}px` }}
         draggable
         onDragStart={(e) => {
@@ -90,9 +106,27 @@ function TreeRow({
             : `${entry.path}/${name}`
           void rename(tab.id, draggedParent, draggedPath, newPath)
         }}
-        onClick={() => {
-          if (entry.isDir) void toggleNode(tab.id, entry.path)
-          else void openFile(tab.id, entry)
+        onClick={(e) => {
+          // Folders are never selectable — a click always expands/collapses
+          // regardless of modifiers, so ctrl/shift-clicking through a
+          // folder row on the way to files below it doesn't do anything
+          // surprising.
+          if (entry.isDir) {
+            void toggleNode(tab.id, entry.path)
+            return
+          }
+          if (e.shiftKey) {
+            const range = ftpFileRangeBetween(flattened, rangeAnchor ?? entry.path, entry.path)
+            selectRange(tab.id, range)
+            return
+          }
+          if (e.ctrlKey || e.metaKey) {
+            toggleSelect(tab.id, entry.path)
+            onSetAnchor(entry.path)
+            return
+          }
+          clearSelection(tab.id)
+          void openFile(tab.id, entry)
         }}
         onContextMenu={(e) => {
           e.preventDefault()
@@ -126,6 +160,9 @@ function TreeRow({
               depth={depth + 1}
               onMenu={onMenu}
               filter={filter}
+              flattened={flattened}
+              rangeAnchor={rangeAnchor}
+              onSetAnchor={onSetAnchor}
             />
           ))}
         </>
@@ -145,14 +182,46 @@ export function SftpTreeSidebar({ tab }: { tab: TabState }) {
   const uploadLocalFile = useSftpStore((s) => s.uploadLocalFile)
   const uploadBytes = useSftpStore((s) => s.uploadBytes)
   const downloadFile = useSftpStore((s) => s.downloadFile)
+  const clearSelection = useSftpStore((s) => s.clearSelection)
+  const enqueueDownload = useSftpStore((s) => s.enqueueDownload)
+  const cancelQueueItem = useSftpStore((s) => s.cancelQueueItem)
   const addToast = useToastStore((s) => s.addToast)
   const [menu, setMenu] = useState<MenuState | null>(null)
   const [dragOver, setDragOver] = useState(false)
   const [query, setQuery] = useState('')
+  const [rangeAnchor, setRangeAnchor] = useState<string | null>(null)
 
   const rootNode = session.nodes[ROOT_PATH]
-  const filter = query.trim().toLowerCase()
+  const filter = useMemo(() => query.trim().toLowerCase(), [query])
   const rootEntries = rootNode?.entries ? filterEntries(rootNode.entries, filter) : null
+  const flattened = useMemo(
+    () =>
+      flattenVisibleFtpEntries(rootNode?.entries ?? [], session.nodes, session.expanded, filter),
+    [rootNode, session.nodes, session.expanded, filter],
+  )
+
+  // Selected paths are looked up against whatever's already been fetched
+  // into `session.nodes` (every expanded folder's own listing plus the
+  // root) — selection is only ever built by clicking rows that are already
+  // rendered from these same listings, so every selected path is
+  // guaranteed to be found here.
+  const findEntry = (path: string): SftpEntry | undefined => {
+    for (const node of Object.values(session.nodes)) {
+      const found = node.entries?.find((e) => e.path === path)
+      if (found) return found
+    }
+    return undefined
+  }
+
+  const handleDownloadSelected = () => {
+    const entries = Array.from(session.selectedPaths)
+      .map((path) => findEntry(path))
+      .filter((e): e is SftpEntry => e !== undefined)
+    if (entries.length === 0) return
+    void open({ directory: true }).then((picked) => {
+      if (typeof picked === 'string') enqueueDownload(tab.id, entries, picked)
+    })
+  }
 
   const openMenu = (e: React.MouseEvent, parentPath: string, entry: SftpEntry | null) => {
     setMenu({ x: e.clientX, y: e.clientY, parentPath, entry })
@@ -285,6 +354,77 @@ export function SftpTreeSidebar({ tab }: { tab: TabState }) {
           <RefreshIcon />
         </button>
       </div>
+      {session.selectedPaths.size > 0 && (
+        <div className="sftp-tree-selection-bar">
+          <span>{t('ftp.tree.selectionCount', { count: session.selectedPaths.size })}</span>
+          <button
+            type="button"
+            className="icon-button text-toggle"
+            onClick={handleDownloadSelected}
+          >
+            {t('ftp.tree.downloadSelected')}
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={t('ftp.tree.clearSelection')}
+            title={t('ftp.tree.clearSelection')}
+            onClick={() => clearSelection(tab.id)}
+          >
+            <XIcon />
+          </button>
+        </div>
+      )}
+      {session.downloadQueue.length > 0 && (
+        <div className="sftp-tree-queue">
+          {session.downloadQueue.map((item) => (
+            <div key={item.id} className={`sftp-tree-queue-item ${item.status}`}>
+              <div className="sftp-tree-queue-item-row">
+                <div className="sftp-tree-queue-item-name">{item.name}</div>
+                {/* SFTP has no per-transfer abort (FTP's ABOR-based cancel
+                    doesn't exist for it), so only queued-but-not-yet-started
+                    items can be dropped — an in-flight download has to run
+                    to completion. */}
+                {item.status === 'pending' && (
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label={t('ftp.tree.cancel')}
+                    title={t('ftp.tree.cancel')}
+                    onClick={() => cancelQueueItem(tab.id, item.id)}
+                  >
+                    <XIcon />
+                  </button>
+                )}
+              </div>
+              {item.status === 'active' && (
+                <div className="sftp-tree-transfer-bar">
+                  <div
+                    className="sftp-tree-transfer-fill"
+                    style={{
+                      width:
+                        item.total > 0
+                          ? `${Math.min(100, (item.transferred / item.total) * 100)}%`
+                          : '100%',
+                    }}
+                  />
+                </div>
+              )}
+              <div className="sftp-tree-queue-item-status">
+                {item.status === 'pending' && t('ftp.tree.queuePending')}
+                {item.status === 'active' &&
+                  (item.total > 0
+                    ? `${Math.round((item.transferred / item.total) * 100)}%`
+                    : formatBytes(item.transferred)) +
+                    (item.bytesPerSec > 0 ? ` · ${formatBytes(item.bytesPerSec)}/s` : '')}
+                {item.status === 'done' && t('ftp.tree.queueDone')}
+                {item.status === 'error' && (item.error ?? t('ftp.tree.queueError'))}
+                {item.status === 'cancelled' && t('ftp.tree.queueCancelled')}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
       {session.transferProgress && (
         <div className="sftp-tree-transfer">
           <div className="sftp-tree-transfer-label">
@@ -345,6 +485,9 @@ export function SftpTreeSidebar({ tab }: { tab: TabState }) {
               depth={0}
               onMenu={openMenu}
               filter={filter}
+              flattened={flattened}
+              rangeAnchor={rangeAnchor}
+              onSetAnchor={setRangeAnchor}
             />
           ))}
         </div>
