@@ -71,6 +71,7 @@ import {
 } from '../api/plugin'
 import type { InstalledPlugin } from './pluginLibraryStore'
 import { usePlotStore } from './plotStore'
+import { useSwdWatchStore } from './swdWatchStore'
 
 export interface LogLine {
   seq: number
@@ -1174,6 +1175,10 @@ export const useTabsStore = create<TabsStore>((set, get) => ({
     if (tab?.connectionKind === 'serial') await closeSerialPort(id).catch(() => {})
     else if (tab?.connectionKind === 'ftp') await ftpDisconnect(id).catch(() => {})
     else await closeNetworkStream(id).catch(() => {})
+    // RTT tabs stop the swd://variable stream with the network close above —
+    // drop the watch panel's per-tab state so the store doesn't hold onto
+    // the dead tab id (and so any lingering updates can't re-create it).
+    if (tab?.connectionKind === 'rtt') useSwdWatchStore.getState().clearTab(id)
     if (tab?.connectionKind === 'ssh') {
       await sftpDisconnect(id).catch(() => {})
       useSftpStore.getState().disposeSession(id)

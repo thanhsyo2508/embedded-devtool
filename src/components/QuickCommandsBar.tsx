@@ -1,23 +1,10 @@
-import { useState, type KeyboardEvent } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useTabsStore, type LineEnding, type TabState } from '../state/tabsStore'
 import { useQuickCommandProfilesStore, type QuickCommand } from '../state/quickCommandProfilesStore'
 import { parseHex } from '../lib/hex'
+import { handleJsonTextareaKeyDown } from '../lib/jsonTextareaKeys'
 import { PlusIcon, RowsIcon, TrashIcon } from './icons'
-
-const INDENT = '  '
-const AUTO_PAIRS: Record<string, string> = { '{': '}', '[': ']' }
-
-function lineIndent(text: string, pos: number): string {
-  const lineStart = text.lastIndexOf('\n', pos - 1) + 1
-  return /^[ \t]*/.exec(text.slice(lineStart, pos))?.[0] ?? ''
-}
-
-function setCaret(el: HTMLTextAreaElement, pos: number) {
-  requestAnimationFrame(() => {
-    el.selectionStart = el.selectionEnd = pos
-  })
-}
 
 function newCommandId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`
@@ -160,77 +147,6 @@ export function QuickCommandsBar({ tab }: { tab: TabState }) {
       persistCommands([...profile.commands, cmd])
     }
     resetForm()
-  }
-
-  const handleJsonKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    const el = e.currentTarget
-    const { selectionStart, selectionEnd, value } = el
-    const before = value[selectionStart - 1]
-    const after = value[selectionStart]
-    const hasSelection = selectionStart !== selectionEnd
-
-    if (e.key === 'Tab') {
-      e.preventDefault()
-      if (e.shiftKey) {
-        const lineStart = value.lastIndexOf('\n', selectionStart - 1) + 1
-        if (value.slice(lineStart, lineStart + INDENT.length) === INDENT) {
-          setFormText(value.slice(0, lineStart) + value.slice(lineStart + INDENT.length))
-          setCaret(el, Math.max(lineStart, selectionStart - INDENT.length))
-        }
-      } else {
-        setFormText(value.slice(0, selectionStart) + INDENT + value.slice(selectionEnd))
-        setCaret(el, selectionStart + INDENT.length)
-      }
-      return
-    }
-
-    if (e.key === 'Enter') {
-      e.preventDefault()
-      const indent = lineIndent(value, selectionStart)
-      const opensNewBlock = before === '{' || before === '['
-      const closesSameBlock = opensNewBlock && AUTO_PAIRS[before] === after
-      if (closesSameBlock) {
-        const insert = `\n${indent}${INDENT}\n${indent}`
-        setFormText(value.slice(0, selectionStart) + insert + value.slice(selectionEnd))
-        setCaret(el, selectionStart + 1 + indent.length + INDENT.length)
-      } else {
-        const insert = `\n${indent}${opensNewBlock ? INDENT : ''}`
-        setFormText(value.slice(0, selectionStart) + insert + value.slice(selectionEnd))
-        setCaret(el, selectionStart + insert.length)
-      }
-      return
-    }
-
-    if (!hasSelection && e.key in AUTO_PAIRS) {
-      e.preventDefault()
-      const closer = AUTO_PAIRS[e.key]
-      setFormText(value.slice(0, selectionStart) + e.key + closer + value.slice(selectionEnd))
-      setCaret(el, selectionStart + 1)
-      return
-    }
-
-    if (!hasSelection && e.key === '"') {
-      e.preventDefault()
-      if (after === '"') {
-        setCaret(el, selectionStart + 1)
-      } else {
-        setFormText(value.slice(0, selectionStart) + '""' + value.slice(selectionEnd))
-        setCaret(el, selectionStart + 1)
-      }
-      return
-    }
-
-    if (!hasSelection && (e.key === '}' || e.key === ']') && after === e.key) {
-      e.preventDefault()
-      setCaret(el, selectionStart + 1)
-      return
-    }
-
-    if (!hasSelection && e.key === 'Backspace' && AUTO_PAIRS[before] === after) {
-      e.preventDefault()
-      setFormText(value.slice(0, selectionStart - 1) + value.slice(selectionStart + 1))
-      setCaret(el, selectionStart - 1)
-    }
   }
 
   const removeCommand = (id: string) => {
@@ -435,7 +351,7 @@ export function QuickCommandsBar({ tab }: { tab: TabState }) {
               placeholder={t('quickCommands.jsonPlaceholder')}
               value={formText}
               onChange={(e) => setFormText(e.target.value)}
-              onKeyDown={handleJsonKeyDown}
+              onKeyDown={(e) => handleJsonTextareaKeyDown(e, setFormText)}
               rows={5}
               autoFocus
             />

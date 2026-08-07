@@ -5,8 +5,31 @@ import i18n from '../i18n'
 export type Encoding = 'utf-8' | 'ascii'
 export type NewlineMode = 'crlf' | 'cr' | 'lf'
 export type FontSize = 'small' | 'medium' | 'large'
-export type Theme = 'system' | 'dark' | 'light'
+export type Theme =
+  | 'system'
+  | 'dark'
+  | 'light'
+  | 'light-hc'
+  | 'dark-hc'
+  | 'solarized'
+  | 'nord'
+  | 'solarized-light'
+  | 'nord-light'
 export type Language = 'en' | 'vi'
+
+/** Every selectable theme, in the order shown in Settings and the command
+ * palette — the single source both UIs enumerate so the two never drift. */
+export const THEMES: Theme[] = [
+  'system',
+  'dark',
+  'light',
+  'light-hc',
+  'dark-hc',
+  'solarized',
+  'nord',
+  'solarized-light',
+  'nord-light',
+]
 
 export const FONT_SIZE_PX: Record<FontSize, string> = {
   small: '11px',

@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next'
 import {
   MAX_LINES_OPTIONS,
   PLOT_MAX_POINTS_OPTIONS,
+  THEMES,
   UI_SCALE_MAX,
   UI_SCALE_MIN,
   UI_SCALE_STEP,
@@ -357,17 +358,16 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
         <div className="settings-section-title">{t('settings.section.appearance')}</div>
         <div className="settings-row">
           <span>{t('settings.personalization')}</span>
-          <div className="seg">
-            {(['system', 'dark', 'light'] as Theme[]).map((theme) => (
-              <span
-                key={theme}
-                className={settings.theme === theme ? 'on' : ''}
-                onClick={() => settings.setTheme(theme)}
-              >
+          <select
+            value={settings.theme}
+            onChange={(e) => settings.setTheme(e.target.value as Theme)}
+          >
+            {THEMES.map((theme) => (
+              <option key={theme} value={theme}>
                 {t(`settings.theme.${theme}`)}
-              </span>
+              </option>
             ))}
-          </div>
+          </select>
         </div>
 
         <div className="settings-row">

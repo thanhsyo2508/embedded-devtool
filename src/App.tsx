@@ -14,7 +14,7 @@ import {
   connectionConfigToOpenRequest,
   type ProjectProfileFile,
 } from './lib/projectProfile'
-import { FONT_SIZE_PX, useSettingsStore, type Language, type Theme } from './state/settingsStore'
+import { FONT_SIZE_PX, THEMES, useSettingsStore, type Language } from './state/settingsStore'
 import { restApiStart, restApiStop } from './api/restapi'
 import { useDebugHandoffStore } from './state/debugHandoffStore'
 import {
@@ -598,8 +598,7 @@ function App() {
       })
     }
 
-    const themes: Theme[] = ['system', 'dark', 'light']
-    for (const themeOption of themes) {
+    for (const themeOption of THEMES) {
       commands.push({
         id: `theme-${themeOption}`,
         category: preferences,

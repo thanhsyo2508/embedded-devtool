@@ -96,6 +96,123 @@
   --syntax-function: #b35900;
 }
 
+/* High-contrast light — for users on glare-y / washed-out displays where the
+   normal light theme's muted text and thin borders fade into the screen. */
+:root[data-theme='light-hc'] {
+  --bg: #ffffff;
+  --panel: #f2f2f2;
+  --border: #8a8a8a;
+  --text: #0a0a0a;
+  --text-muted: #4a4a4a;
+  --accent: #a02f14;
+  --ok: #2f5f28;
+  --err: #9c1f1f;
+  --syntax-comment: #5c5447;
+  --syntax-string: #2f5f28;
+  --syntax-number: #8a5f00;
+  --syntax-keyword: #6f2f6f;
+  --syntax-property: #2c5590;
+  --syntax-function: #964900;
+}
+
+:root[data-theme='dark-hc'] {
+  --bg: #000000;
+  --panel: #161616;
+  --border: #666666;
+  --text: #ffffff;
+  --text-muted: #c9c9c9;
+  --accent: #ff7a52;
+  --ok: #8fd87d;
+  --err: #ff7d7d;
+  --syntax-comment: #a8b898;
+  --syntax-string: #8fd87d;
+  --syntax-number: #f0b860;
+  --syntax-keyword: #dd9cdd;
+  --syntax-property: #84b8ec;
+  --syntax-function: #ececbb;
+}
+
+/* Solarized Dark — the classic Ethan Schoonover palette, with a soft
+   dark-blue background instead of a neutral one. Text is lifted from the
+   palette's stock #839496 to a brighter #93a1a1 so body copy clears the
+   low-luminance background more easily (the two only differ in the base1/
+   base0 stems; #839496 = base0, #93a1a1 = base1). */
+:root[data-theme='solarized'] {
+  --bg: #002b36;
+  --panel: #073642;
+  --border: #657b83;
+  --text: #93a1a1;
+  --text-muted: #7f9ba0;
+  --accent: #34a2e0;
+  --ok: #9caa34;
+  --err: #f05a55;
+  --syntax-comment: #70868d;
+  --syntax-string: #45b7ae;
+  --syntax-number: #d8609a;
+  --syntax-keyword: #9caa34;
+  --syntax-property: #34a2e0;
+  --syntax-function: #e06a2a;
+}
+
+/* Solarized Light — the same palette's light variant, a white/warm-gray
+   background for users who want a light theme with Solarized's colors. */
+:root[data-theme='solarized-light'] {
+  --bg: #fdf6e3;
+  --panel: #f4ecdd;
+  --border: #b3ada5;
+  --text: #173c45;
+  --text-muted: #586e75;
+  --accent: #1f6db0;
+  --ok: #5c6e0a;
+  --err: #a82c28;
+  --syntax-comment: #7a8388;
+  --syntax-string: #187a74;
+  --syntax-number: #a43a70;
+  --syntax-keyword: #5c6e0a;
+  --syntax-property: #1f6db0;
+  --syntax-function: #9a3d10;
+}
+
+/* Nord — the arctic/bleached palette, cool blues on a dark slate. Text is
+   lifted from the palette's stock #e5e9f0 (nord5) to #eceff4 (nord6), and
+   accent from #88c0d0 (nord8) to #8fd3e3, so body copy and interactive
+   elements read brighter against the dark background. */
+:root[data-theme='nord'] {
+  --bg: #2e3440;
+  --panel: #3b4252;
+  --border: #4c566a;
+  --text: #eceff4;
+  --text-muted: #b0baca;
+  --accent: #8fd3e3;
+  --ok: #b2c99b;
+  --err: #d07079;
+  --syntax-comment: #7c889e;
+  --syntax-string: #b2c99b;
+  --syntax-number: #eed7a0;
+  --syntax-keyword: #cb9cc6;
+  --syntax-property: #8fd3e3;
+  --syntax-function: #93b6d4;
+}
+
+/* Nord Light — a white background with the same cool Nord accent colors,
+   for a light theme with a slightly cool tint instead of pure neutral. */
+:root[data-theme='nord-light'] {
+  --bg: #f5f7fa;
+  --panel: #ffffff;
+  --border: #c6ccd8;
+  --text: #232a37;
+  --text-muted: #5d6a7e;
+  --accent: #2d7d94;
+  --ok: #4f7a45;
+  --err: #b3474f;
+  --syntax-comment: #7a8496;
+  --syntax-string: #4f7a45;
+  --syntax-number: #94682b;
+  --syntax-keyword: #7d5a86;
+  --syntax-property: #2d7d94;
+  --syntax-function: #3a6a9e;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -2841,7 +2958,12 @@ input[type='checkbox']:disabled {
 
 /* ---- MQTT topic explorer ---- */
 
+/* The MQTT tab can be squeezed into a narrow split pane or stretched
+   across a full-width one, and the publish form adapts to which: a
+   right-hand column when the pane is wide, a bottom row when it's
+   medium, and a tidy 3-row grid when it's very narrow. */
 .mqtt-panel {
+  container-type: inline-size;
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -2851,7 +2973,8 @@ input[type='checkbox']:disabled {
   overflow-y: auto;
 }
 
-/* -- subscriptions bar -- */
+/* -- subscriptions bar (took the toolbar's place — topic count + clear
+   live on the publish strip below, so there's no separate toolbar row) -- */
 .mqtt-subscriptions {
   display: flex;
   flex-wrap: wrap;
@@ -2897,12 +3020,26 @@ input[type='checkbox']:disabled {
   width: 180px;
 }
 
+/* Row wrapper around the explorer + publish strip. Defaults to a column
+   (publish as a bottom row, exactly the pre-wrapper layout); the wide
+   @container block below flips it to a row so publish becomes a right-hand
+   column beside the explorer. */
+.mqtt-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 /* -- tree + detail split -- */
+/* No gap: the SplitResizer sits directly between the two bordered panes as
+   the drag handle, exactly like pane-split-row in the Snap Layouts view. */
 .mqtt-explorer {
   flex: 1;
   min-height: 0;
   display: flex;
-  gap: 8px;
+  gap: 0;
 }
 
 .mqtt-tree-pane {
@@ -3055,8 +3192,12 @@ input[type='checkbox']:disabled {
   font-size: 11.5px;
   white-space: pre-wrap;
   word-break: break-word;
-  max-height: 220px;
+  max-height: 160px;
   overflow-y: auto;
+  border-radius: var(--radius-sm);
+  padding: 6px 8px;
+  background: color-mix(in srgb, var(--text) 4%, var(--panel));
+  color: var(--text);
 }
 
 /* JSON syntax highlighting — reuses the theme's existing semantic colors
@@ -3110,29 +3251,122 @@ input[type='checkbox']:disabled {
 }
 
 /* -- publish form -- */
+/* The publish form groups controls by what they're near: the presets
+   toolbar sits at the very top since it applies to the whole form, topic +
+   retain + QoS + the publish button share the `mqtt-publish-main` block
+   since they're all "what/how to send", and format + errors sit beside the
+   payload in `mqtt-publish-meta` since format only matters to the payload. */
 .mqtt-publish {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   flex: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 8px;
 }
 
-.mqtt-publish-row {
-  display: flex;
-  align-items: flex-end;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.mqtt-publish-row .field-group:first-child {
-  flex: 1;
-  min-width: 160px;
-}
-
-.mqtt-publish-format-row {
+.mqtt-publish-toolbar {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.mqtt-publish-toolbar .library-row {
+  flex: 1;
+  min-width: 0;
+}
+
+.mqtt-publish-clear {
+  height: 32px; /* aligns with the other buttons on the row */
+  flex: none;
+}
+
+.mqtt-publish-main {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mqtt-publish-subrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.format-json {
+  display: flex;
+  gap: 4px;
+  width: 100px;
+}
+
+.pub-field {
+  width: 100%;
+}
+
+.publish-topic-row {
+  display: flex;
+  gap: 4px;
+}
+
+/* row 1: topic */
+.mqtt-publish-topic {
+  width: 100%;
+  min-width: 0;
+}
+
+/* row 2: retain + QoS + publish */
+.mqtt-publish-subrow .mqtt-publish-retain {
+  height: 32px; /* aligns with the controls next to it */
+  flex: none;
+}
+
+.mqtt-publish-subrow .mqtt-publish-qos {
+  flex: none;
+  width: 80px;
+}
+
+.mqtt-publish-qos {
+  display: flex;
+  flex-direction: row;
+  gap: 4px;
+}
+
+.mqtt-publish-subrow .mqtt-publish-go {
+  height: 32px;
+  flex: none;
+  margin-left: auto;
+}
+
+/* -- format / payload group (format selector sits beside the payload) -- */
+.mqtt-publish-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
+.mqtt-publish-meta .mqtt-publish-format {
+  flex: none;
+  min-width: 80px;
+}
+
+.mqtt-publish-meta .mqtt-format-now {
+  flex: none;
+  height: 32px;
+  align-self: flex-end;
+}
+
+.mqtt-publish-errors {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+  flex: none;
+  max-width: 100%;
 }
 
 .mqtt-publish-error {
@@ -3140,14 +3374,144 @@ input[type='checkbox']:disabled {
   color: var(--err);
 }
 
+.mqtt-publish-meta .mqtt-publish-payload-group {
+  flex: 1;
+  min-width: 0;
+}
+
+/* textarea isn't covered by the global input/select/button rule (which sets
+   var(--panel)), so it keeps the browser's default white background — pin it
+   to the theme like every other control. */
 .mqtt-publish-payload {
   width: 100%;
   min-height: 60px;
   resize: vertical;
+  background: var(--panel);
+  color: var(--text);
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 6px 8px;
 }
 
 .mqtt-publish-payload.invalid {
   border-color: var(--err);
+}
+
+/* Wide pane — publish form as a right-hand column beside the explorer, so
+   the topic tree / history stretch the full remaining width. Controls
+   stack top-to-bottom: presets+clear toolbar, topic, retain+QoS+publish,
+   then the format/payload group stretches to fill the remaining height. */
+@container (min-width: 1100px) {
+  .mqtt-body {
+    flex-direction: row;
+    align-items: stretch;
+  }
+
+  .mqtt-publish {
+    flex: 0 0 340px;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .mqtt-publish-main {
+    flex-direction: column;
+  }
+
+  .mqtt-publish-main .mqtt-publish-subrow {
+    flex-wrap: nowrap;
+  }
+
+  .mqtt-publish-meta {
+    flex: 1;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .mqtt-publish-meta .mqtt-publish-format {
+    width: 100%;
+  }
+
+  .mqtt-publish-meta .mqtt-format-now {
+    align-self: flex-start;
+  }
+
+  .mqtt-publish-errors {
+    max-width: none;
+    order: 2;
+  }
+
+  .mqtt-publish-meta .mqtt-publish-payload-group {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .mqtt-publish-meta .mqtt-publish-payload-group .mqtt-publish-payload {
+    flex: 1;
+    resize: none;
+  }
+
+  .format-json {
+    flex-direction: row;
+    width: 100%;
+  }
+}
+
+/* Narrow pane — the two publish rows stack and the button row wraps, so the
+   controls never crowd each other on a squeezed pane. */
+@container (max-width: 599px) {
+  .mqtt-publish {
+    gap: 8px;
+  }
+
+  .mqtt-publish-toolbar {
+    flex-wrap: wrap;
+  }
+
+  .mqtt-publish-meta {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  .mqtt-publish-meta .mqtt-publish-format {
+    width: 100%;
+  }
+
+  .mqtt-publish-meta .mqtt-format-now {
+    align-self: flex-start;
+  }
+
+  .mqtt-publish-errors {
+    max-width: none;
+    order: 2;
+  }
+
+  .mqtt-publish-main {
+    flex-direction: column;
+  }
+
+  .mqtt-publish-main .mqtt-publish-subrow {
+    flex-wrap: nowrap;
+  }
+
+}
+
+@container (max-width: 1100px) {
+  .mqtt-publish-main {
+    flex-direction: row;
+    align-items: end;
+  }
+
+  .mqtt-publish-main .mqtt-publish-subrow {
+    flex-wrap: nowrap;
+  }
+
+  .format-json {
+    flex-direction: column;
+  }
 }
 
 /* ---- UDP packet log / WS frame log ---- */
@@ -4356,6 +4720,7 @@ kbd {
   .shortcut-overlay-grid {
     grid-template-columns: 1fr;
   }
+  
 }
 
 /* ---- script panel ---- */

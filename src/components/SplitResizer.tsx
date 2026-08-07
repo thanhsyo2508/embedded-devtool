@@ -15,12 +15,17 @@ export function SplitResizer({
   direction,
   sizeA,
   sizeB,
+  onResize,
 }: {
   splitId: string
   index: number
   direction: SplitDirection
   sizeA: number
   sizeB: number
+  /** When set, receives the new (sizeA, sizeB) instead of routing through the
+   * layout store — lets the resizer drive a component-local split (e.g. the
+   * MQTT explorer's tree/detail panes) that isn't part of the split tree. */
+  onResize?: (sizeA: number, sizeB: number) => void
 }) {
   const resizeSplit = useLayoutStore((s) => s.resizeSplit)
   const dragStart = useRef<{ pos: number; pxA: number; pxB: number } | null>(null)
@@ -47,7 +52,8 @@ export function SplitResizer({
       let ratioA = (dragStart.current.pxA + deltaPx) / totalPx
       ratioA = Math.min(1 - MIN_SIZE_RATIO, Math.max(MIN_SIZE_RATIO, ratioA))
       const newSizeA = totalWeight * ratioA
-      resizeSplit(splitId, index, newSizeA, totalWeight - newSizeA)
+      if (onResize) onResize(newSizeA, totalWeight - newSizeA)
+      else resizeSplit(splitId, index, newSizeA, totalWeight - newSizeA)
     }
     const handleUp = () => {
       dragStart.current = null

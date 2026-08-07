@@ -14,7 +14,11 @@
         try {
           var raw = localStorage.getItem('edt-settings')
           var theme = raw ? JSON.parse(raw).state.theme : null
-          if (theme === 'light' || theme === 'dark') {
+          // Every non-'system' theme value maps 1:1 to a data-theme attribute
+          // (light/dark/light-hc/dark-hc/solarized/nord/solarized-light/
+          // nord-light). Splash colors below only special-case 'light'/'dark'
+          // — other themes fall back to the OS default for the splash frame.
+          if (theme && theme !== 'system') {
             document.documentElement.dataset.theme = theme
           }
         } catch (e) {
@@ -36,6 +40,15 @@
       }
       :root[data-theme='light'] {
         --splash-bg: #f6f6f6;
+      }
+      :root[data-theme='light-hc'] {
+        --splash-bg: #ffffff;
+      }
+      :root[data-theme='solarized-light'] {
+        --splash-bg: #fdf6e3;
+      }
+      :root[data-theme='nord-light'] {
+        --splash-bg: #f5f7fa;
       }
       html,
       body {

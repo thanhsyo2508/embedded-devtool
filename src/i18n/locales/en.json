@@ -1207,7 +1207,13 @@
     "theme": {
       "system": "system",
       "dark": "dark",
-      "light": "light"
+      "light": "light",
+      "light-hc": "light (high contrast)",
+      "dark-hc": "dark (high contrast)",
+      "solarized": "solarized",
+      "nord": "nord",
+      "solarized-light": "solarized (light)",
+      "nord-light": "nord (light)"
     },
     "feedback": "Feedback",
     "sendFeedback": "Send feedback",

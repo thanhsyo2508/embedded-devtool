@@ -6,6 +6,10 @@ import { useSwdWatchStore } from '../state/swdWatchStore'
 import { decodeSwdValue } from '../lib/swdValue'
 import { FolderIcon, PlusIcon, TrashIcon } from './icons'
 
+// Stable empty array for the watches selector — see the selector comment
+// below for why a freshly allocated `[]` per snapshot is a re-render hazard.
+const EMPTY: never[] = []
+
 /** Variable watch for an RTT/SWD tab — lets you pick global/static
  * variables out of a build's `.elf` (parsed via DWARF, see
  * swd::variables) and see their live value, polled over the same SWD
@@ -18,8 +22,15 @@ export function SwdWatchPanel({ tab }: { tab: TabState }) {
   const loadElf = useSwdWatchStore((s) => s.loadElf)
   const addWatch = useSwdWatchStore((s) => s.addWatch)
   const removeWatch = useSwdWatchStore((s) => s.removeWatch)
-  const available = useSwdWatchStore((s) => s.availableByTab[tab.id] ?? [])
-  const watches = useSwdWatchStore((s) => s.watchesByTab[tab.id] ?? [])
+  // Selectors must return store-held references (or module constants), not
+  // freshly allocated arrays — an inline `?? []` here hands React a NEW
+  // empty array on every snapshot, and with React 19's native
+  // useSyncExternalStore that reads as "the slice changed every render",
+  // re-rendering the panel in a tight loop until React bails out with
+  // "Maximum update depth exceeded" (seen on RTT connect). Falling back to
+  // the stable EMPTY constant keeps the empty case a fixed reference.
+  const available = useSwdWatchStore((s) => s.availableByTab[tab.id] ?? EMPTY)
+  const watches = useSwdWatchStore((s) => s.watchesByTab[tab.id] ?? EMPTY)
   const [elfPath, setElfPath] = useState<string | null>(null)
   const [elfError, setElfError] = useState<string | null>(null)
   const [selected, setSelected] = useState('')

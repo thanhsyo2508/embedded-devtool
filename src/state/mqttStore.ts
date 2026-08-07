@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { persist } from 'zustand/middleware'
 import { mqttPublish, mqttSubscribe, mqttUnsubscribe, onMqttMessage } from '../api/network'
 import { usePlotStore } from './plotStore'
 import { decodeText } from '../lib/payloadFormat'
@@ -124,103 +125,115 @@ interface MqttState {
   ensureInitialSubscription: (tabId: string, topic: string, qos: 0 | 1 | 2) => void
   addSubscription: (tabId: string, topic: string, qos: 0 | 1 | 2) => Promise<void>
   removeSubscription: (tabId: string, topic: string) => Promise<void>
+
+  /** Explorer tree/detail split ratio (0..1 = fraction for the tree pane),
+   * persisted across restarts. */
+  explorerSplit: number
+  setExplorerSplit: (ratio: number) => void
 }
 
-export const useMqttStore = create<MqttState>((set, get) => ({
-  topicsByTab: {},
-  subscriptionsByTab: {},
-  eventsWired: false,
+export const useMqttStore = create<MqttState>()(
+  persist(
+    (set, get) => ({
+      topicsByTab: {},
+      subscriptionsByTab: {},
+      eventsWired: false,
+      explorerSplit: 0.5,
+      setExplorerSplit: (ratio) => set({ explorerSplit: ratio }),
 
-  wireEventsOnce: () => {
-    if (get().eventsWired) return
-    set({ eventsWired: true })
+      wireEventsOnce: () => {
+        if (get().eventsWired) return
+        set({ eventsWired: true })
 
-    void onMqttMessage((event) => {
-      bufferTopicRecord(event.id, event.topic, {
-        payload: event.payload,
-        qos: event.qos,
-        retain: event.retain,
-        atMs: Date.now(),
-      })
+        void onMqttMessage((event) => {
+          bufferTopicRecord(event.id, event.topic, {
+            payload: event.payload,
+            qos: event.qos,
+            retain: event.retain,
+            atMs: Date.now(),
+          })
 
-      // Feeds any user-picked JSON fields (see MqttJsonFieldView) into the
-      // plotter — exact topic match only, so a field picked from one topic
-      // never gets fed by messages from a different one, even a same-named
-      // field elsewhere. Silently skipped if this topic's payload isn't
-      // JSON this time around (e.g. a device restart briefly sends garbage).
-      const plot = usePlotStore.getState()
-      if (plot.sourceTabId === event.id) {
-        const watched = plot.mqttFields.filter((f) => f.enabled && f.topic === event.topic)
-        if (watched.length > 0) {
-          try {
-            const parsed: unknown = JSON.parse(decodeText(event.payload))
-            for (const field of watched) {
-              const value = getByPath(parsed, field.path)
-              if (typeof value === 'number' && Number.isFinite(value)) {
-                pendingPlotPoints.set(field.channel, {
-                  streamId: event.id,
-                  channel: field.channel,
-                  value,
-                })
+          // Feeds any user-picked JSON fields (see MqttJsonFieldView) into the
+          // plotter — exact topic match only, so a field picked from one topic
+          // never gets fed by messages from a different one, even a same-named
+          // field elsewhere. Silently skipped if this topic's payload isn't
+          // JSON this time around (e.g. a device restart briefly sends garbage).
+          const plot = usePlotStore.getState()
+          if (plot.sourceTabId === event.id) {
+            const watched = plot.mqttFields.filter((f) => f.enabled && f.topic === event.topic)
+            if (watched.length > 0) {
+              try {
+                const parsed: unknown = JSON.parse(decodeText(event.payload))
+                for (const field of watched) {
+                  const value = getByPath(parsed, field.path)
+                  if (typeof value === 'number' && Number.isFinite(value)) {
+                    pendingPlotPoints.set(field.channel, {
+                      streamId: event.id,
+                      channel: field.channel,
+                      value,
+                    })
+                  }
+                }
+                if (pendingPlotPoints.size > 0) schedulePlotFlush()
+              } catch {
+                // not valid JSON this time — nothing to extract
               }
             }
-            if (pendingPlotPoints.size > 0) schedulePlotFlush()
-          } catch {
-            // not valid JSON this time — nothing to extract
           }
-        }
-      }
-    })
-  },
+        })
+      },
 
-  clearTopics: (tabId) => {
-    // Also drop anything still buffered for this tab, so a flush landing in
-    // the next 150ms doesn't immediately repopulate what was just cleared.
-    pendingTopics.delete(tabId)
-    set((state) => {
-      const next = { ...state.topicsByTab }
-      delete next[tabId]
-      return { topicsByTab: next }
-    })
-  },
+      clearTopics: (tabId) => {
+        // Also drop anything still buffered for this tab, so a flush landing in
+        // the next 150ms doesn't immediately repopulate what was just cleared.
+        pendingTopics.delete(tabId)
+        set((state) => {
+          const next = { ...state.topicsByTab }
+          delete next[tabId]
+          return { topicsByTab: next }
+        })
+      },
 
-  publish: async (tabId, topic, payload, qos, retain) => {
-    await mqttPublish(tabId, topic, payload, qos, retain)
-  },
+      publish: async (tabId, topic, payload, qos, retain) => {
+        await mqttPublish(tabId, topic, payload, qos, retain)
+      },
 
-  ensureInitialSubscription: (tabId, topic, qos) =>
-    set((state) => {
-      if (!topic) return state
-      const existing = state.subscriptionsByTab[tabId] ?? []
-      if (existing.some((s) => s.topic === topic)) return state
-      return {
-        subscriptionsByTab: {
-          ...state.subscriptionsByTab,
-          [tabId]: [...existing, { topic, qos }],
-        },
-      }
+      ensureInitialSubscription: (tabId, topic, qos) =>
+        set((state) => {
+          if (!topic) return state
+          const existing = state.subscriptionsByTab[tabId] ?? []
+          if (existing.some((s) => s.topic === topic)) return state
+          return {
+            subscriptionsByTab: {
+              ...state.subscriptionsByTab,
+              [tabId]: [...existing, { topic, qos }],
+            },
+          }
+        }),
+
+      addSubscription: async (tabId, topic, qos) => {
+        if (!topic) return
+        const existing = get().subscriptionsByTab[tabId] ?? []
+        if (existing.some((s) => s.topic === topic)) return
+        await mqttSubscribe(tabId, topic, qos)
+        set((state) => ({
+          subscriptionsByTab: {
+            ...state.subscriptionsByTab,
+            [tabId]: [...(state.subscriptionsByTab[tabId] ?? []), { topic, qos }],
+          },
+        }))
+      },
+
+      removeSubscription: async (tabId, topic) => {
+        await mqttUnsubscribe(tabId, topic)
+        set((state) => ({
+          subscriptionsByTab: {
+            ...state.subscriptionsByTab,
+            [tabId]: (state.subscriptionsByTab[tabId] ?? []).filter((s) => s.topic !== topic),
+          },
+        }))
+      },
     }),
-
-  addSubscription: async (tabId, topic, qos) => {
-    if (!topic) return
-    const existing = get().subscriptionsByTab[tabId] ?? []
-    if (existing.some((s) => s.topic === topic)) return
-    await mqttSubscribe(tabId, topic, qos)
-    set((state) => ({
-      subscriptionsByTab: {
-        ...state.subscriptionsByTab,
-        [tabId]: [...(state.subscriptionsByTab[tabId] ?? []), { topic, qos }],
-      },
-    }))
-  },
-
-  removeSubscription: async (tabId, topic) => {
-    await mqttUnsubscribe(tabId, topic)
-    set((state) => ({
-      subscriptionsByTab: {
-        ...state.subscriptionsByTab,
-        [tabId]: (state.subscriptionsByTab[tabId] ?? []).filter((s) => s.topic !== topic),
-      },
-    }))
-  },
-}))
+    { name: 'edt-mqtt' },
+  ),
+)

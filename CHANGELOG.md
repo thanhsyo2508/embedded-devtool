@@ -6,6 +6,52 @@
 
 ## Unreleased
 
+## v0.1.13 — 2026-08-07
+
+- **The MQTT publish payload editor now auto-closes `{`/`[`/`"` and
+  auto-indents on Enter/Tab when in JSON mode**, matching the same editing
+  conveniences Quick Commands' JSON textarea already had.
+- **Reworked the MQTT layout to give the explorer more room.** The separate
+  toolbar row is gone — the topic count / clear control moved onto the
+  publish strip, whose controls all share a single row (topic, format, QoS,
+  retain, presets, Publish). Incoming message payloads and the publish
+  textarea now use the current theme's background instead of a fixed white
+  block, and publishing a JSON payload auto-formats it (indent + newlines)
+  on the way out.
+- **Made the MQTT publish form adapt to the pane width.** On a wide pane the
+  publish form becomes a right-hand column beside the explorer so the topic
+  tree and message history stretch full width; on a medium pane it's a row
+  under the explorer; on a very narrow pane the controls stack and wrap so
+  the topic, format/QoS/retain, and buttons never crowd each other.
+- **The MQTT publish controls are grouped by function.** Presets and the
+  Clear button sit in a toolbar at the top of the form, retain + QoS +
+  Publish share one row under the topic, and the format selector with its
+  Format button sit right next to the payload editor (the thing they act
+  on).
+- **The MQTT topic tree and message history are now resizable.** A drag
+  handle between them lets you give one side more width than the other, and
+  the split is remembered across restarts.
+- **Fixed the SWD/RTT tab crashing with "Maximum update depth exceeded" on
+  connect.** Opening an ST-Link / SWD (RTT) connection could hit a React
+  infinite-render loop when the variable-watch panel subscribed to its
+  store, because the empty-list fallback allocated a fresh array on every
+  snapshot and looked to React like a change on every render. The panel now
+  reads a stable empty list instead, and closing an RTT tab cleans up its
+  watch state.
+- **Fixed FTP/SFTP multi-select pulling in an unexpected file.** After
+  Ctrl/Shift-selecting files and then plain-clicking one to open it, a later
+  Shift-click could re-select the file that was selected *before* you started
+  — the range anchor wasn't updated when a plain click cleared the selection.
+  The anchor now always follows the last row you clicked, so Shift-selecting
+  only ever ranges over what you're actively selecting.
+- **Added six more interface themes** to the existing system/dark/light
+  choices: a high-contrast light and dark (for displays that wash out the
+  normal themes, e.g. under glare), plus Solarized and Nord palettes in both
+  a dark and a light variant. The theme picker in Settings is now a dropdown
+  instead of a row of tiny buttons that no longer fit, and the Solarized /
+  Nord text colors were brightened so body copy reads clearly on their dark
+  backgrounds. Pick any of the nine themes in Settings → Appearance or the
+  command palette.
 - **Fixed the UI-scale slider drifting away from the cursor while dragging.**
   Adjusting the interface zoom in Settings used to rescale the settings
   panel itself as you dragged, so the thumb slid out from under the mouse

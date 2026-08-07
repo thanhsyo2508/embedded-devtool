@@ -126,6 +126,11 @@ function TreeRow({
             return
           }
           clearSelection(tab.id)
+          // Anchor every click, not just Ctrl-clicks, so a later Shift-click
+          // starts its range from the last row the user actually touched —
+          // leaving it stale after a plain "open" click made a range that
+          // resurrected an old, already-cleared selection.
+          onSetAnchor(entry.path)
           void openFile(tab.id, entry)
         }}
         onContextMenu={(e) => {

@@ -13,11 +13,13 @@ import {
   tryPrettyJson,
 } from '../lib/payloadFormat'
 import { parseHex } from '../lib/hex'
+import { handleJsonTextareaKeyDown } from '../lib/jsonTextareaKeys'
 import { relativeTime } from '../lib/relativeTime'
 import { MqttTopicTree } from './MqttTopicTree'
 import { MqttJsonFieldView } from './MqttJsonFieldView'
 import { LibraryRow } from './LibraryRow'
 import { CopyButton } from './CopyButton'
+import { SplitResizer } from './SplitResizer'
 import { MessageIcon, PlusIcon, SearchIcon, TrashIcon, XIcon } from './icons'
 
 // Stable references for the "nothing yet" case — a fresh `{}`/`[]` literal
@@ -70,6 +72,8 @@ export function MqttPanel({ tab }: { tab: TabState }) {
   const ensureInitialSubscription = useMqttStore((s) => s.ensureInitialSubscription)
   const addSubscription = useMqttStore((s) => s.addSubscription)
   const removeSubscription = useMqttStore((s) => s.removeSubscription)
+  const explorerSplit = useMqttStore((s) => s.explorerSplit)
+  const setExplorerSplit = useMqttStore((s) => s.setExplorerSplit)
   const addToast = useToastStore((s) => s.addToast)
 
   const presets = useMqttPresetsStore((s) => s.items)
@@ -138,6 +142,17 @@ export function MqttPanel({ tab }: { tab: TabState }) {
 
   const handlePublish = () => {
     if (!publishTopic || publishInvalid) return
+    // Format the payload on the way out, not on every keystroke — a compact
+    // one-line JSON body is published pretty-printed (indent + newlines) so
+    // subscribers see a readable payload without the user having to hit
+    // "Format" each time.
+    if (publishFormat === 'json' && jsonError === null) {
+      try {
+        setPublishText(JSON.stringify(JSON.parse(publishText), null, 2))
+      } catch {
+        // jsonError check above already prevents reaching here
+      }
+    }
     const bytes = encodePublishPayload()
     if (bytes === null) return
     setSending(true)
@@ -185,17 +200,6 @@ export function MqttPanel({ tab }: { tab: TabState }) {
 
   return (
     <div className="mqtt-panel">
-      <div className="toolbar">
-        <span className="line-count">{t('mqtt.topicCount', { count: topicCount })}</span>
-        <button type="button" onClick={() => clearTopics(tab.id)} disabled={topicCount === 0}>
-          <TrashIcon /> {t('monitor.clear')}
-        </button>
-        {tab.status === 'closed' && (
-          <span className="tab-disconnected">{t('monitor.disconnected')}</span>
-        )}
-        {tab.status === 'error' && <span className="tab-error">{tab.errorMessage}</span>}
-      </div>
-
       <div className="mqtt-subscriptions">
         {subscriptions.map((sub) => (
           <span key={sub.topic} className="mqtt-sub-chip">
@@ -242,203 +246,243 @@ export function MqttPanel({ tab }: { tab: TabState }) {
         </div>
       </div>
 
-      <div className="mqtt-explorer">
-        <div className="mqtt-tree-pane">
-          <div className="mqtt-search">
-            <SearchIcon />
-            <input
-              type="text"
-              placeholder={t('mqtt.filterTopics')}
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
+      <div className="mqtt-body">
+        <div className="mqtt-explorer">
+          <div className="mqtt-tree-pane" style={{ flexGrow: explorerSplit, flexBasis: 0 }}>
+            <div className="mqtt-search">
+              <SearchIcon />
+              <input
+                type="text"
+                placeholder={t('mqtt.filterTopics')}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
+            <div className="mqtt-tree-scroll">
+              <MqttTopicTree
+                root={filteredTree}
+                expanded={expanded}
+                onToggle={toggleExpanded}
+                selectedTopic={selectedTopic}
+                onSelect={setSelectedTopic}
+                forceExpand={search.trim().length > 0}
+              />
+            </div>
           </div>
-          <div className="mqtt-tree-scroll">
-            <MqttTopicTree
-              root={filteredTree}
-              expanded={expanded}
-              onToggle={toggleExpanded}
-              selectedTopic={selectedTopic}
-              onSelect={setSelectedTopic}
-              forceExpand={search.trim().length > 0}
-            />
-          </div>
-        </div>
 
-        <div className="mqtt-detail-pane">
-          {!selectedEntry ? (
-            <p className="mdns-empty">{t('mqtt.selectTopicPrompt')}</p>
-          ) : (
-            <>
-              <div className="mqtt-detail-header">
-                <span className="mono">{selectedEntry.topic}</span>
-                <div className="mqtt-detail-actions">
-                  <CopyButton getText={() => selectedEntry.topic} title={t('mqtt.copyTopic')} />
-                  {selectedLatest?.retain && (
-                    <button
-                      type="button"
-                      title={t('mqtt.clearRetainedTitle')}
-                      disabled={tab.status !== 'open' || sending}
-                      onClick={handleClearRetained}
-                    >
-                      {t('mqtt.clearRetained')}
-                    </button>
-                  )}
-                  <div className="seg">
-                    <span
-                      className={payloadView === 'auto' ? 'on' : ''}
-                      onClick={() => setPayloadView('auto')}
-                    >
-                      {t('mqtt.text')}
-                    </span>
-                    <span
-                      className={payloadView === 'hex' ? 'on' : ''}
-                      onClick={() => setPayloadView('hex')}
-                    >
-                      {t('mqtt.hexLabel')}
-                    </span>
+          <SplitResizer
+            splitId="mqtt-explorer-split"
+            index={0}
+            direction="row"
+            sizeA={explorerSplit}
+            sizeB={1 - explorerSplit}
+            onResize={(a, b) => {
+              const total = a + b
+              setExplorerSplit(total > 0 ? a / total : 0.5)
+            }}
+          />
+
+          <div className="mqtt-detail-pane" style={{ flexGrow: 1 - explorerSplit, flexBasis: 0 }}>
+            {!selectedEntry ? (
+              <p className="mdns-empty">{t('mqtt.selectTopicPrompt')}</p>
+            ) : (
+              <>
+                <div className="mqtt-detail-header">
+                  <span className="mono">{selectedEntry.topic}</span>
+                  <div className="mqtt-detail-actions">
+                    <CopyButton getText={() => selectedEntry.topic} title={t('mqtt.copyTopic')} />
+                    {selectedLatest?.retain && (
+                      <button
+                        type="button"
+                        title={t('mqtt.clearRetainedTitle')}
+                        disabled={tab.status !== 'open' || sending}
+                        onClick={handleClearRetained}
+                      >
+                        {t('mqtt.clearRetained')}
+                      </button>
+                    )}
+                    <div className="seg">
+                      <span
+                        className={payloadView === 'auto' ? 'on' : ''}
+                        onClick={() => setPayloadView('auto')}
+                      >
+                        {t('mqtt.text')}
+                      </span>
+                      <span
+                        className={payloadView === 'hex' ? 'on' : ''}
+                        onClick={() => setPayloadView('hex')}
+                      >
+                        {t('mqtt.hexLabel')}
+                      </span>
+                    </div>
                   </div>
                 </div>
-              </div>
-              <div className="mqtt-history">
-                {[...selectedEntry.history].reverse().map((msg, i) => (
-                  <div key={selectedEntry.history.length - i} className="mqtt-history-entry">
-                    <div className="mqtt-history-meta">
-                      <span>{relativeTime(msg.atMs, now)}</span>
-                      <span>QoS {msg.qos}</span>
-                      {msg.retain && <span className="mqtt-tree-badge">{t('mqtt.retained')}</span>}
-                      <span>{t('mqtt.byteCount', { count: msg.payload.length })}</span>
-                      <CopyButton
-                        getText={() => decodeText(msg.payload)}
-                        title={t('mqtt.copyPayload')}
-                        className="mqtt-copy-payload"
+                <div className="mqtt-history">
+                  {[...selectedEntry.history].reverse().map((msg, i) => (
+                    <div key={selectedEntry.history.length - i} className="mqtt-history-entry">
+                      <div className="mqtt-history-meta">
+                        <span>{relativeTime(msg.atMs, now)}</span>
+                        <span>QoS {msg.qos}</span>
+                        {msg.retain && (
+                          <span className="mqtt-tree-badge">{t('mqtt.retained')}</span>
+                        )}
+                        <span>{t('mqtt.byteCount', { count: msg.payload.length })}</span>
+                        <CopyButton
+                          getText={() => decodeText(msg.payload)}
+                          title={t('mqtt.copyPayload')}
+                          className="mqtt-copy-payload"
+                        />
+                      </div>
+                      <PayloadView
+                        payload={msg.payload}
+                        view={
+                          payloadView === 'auto' && looksBinary(msg.payload) ? 'hex' : payloadView
+                        }
+                        topic={selectedEntry.topic}
+                        tabId={tab.id}
                       />
                     </div>
-                    <PayloadView
-                      payload={msg.payload}
-                      view={
-                        payloadView === 'auto' && looksBinary(msg.payload) ? 'hex' : payloadView
-                      }
-                      topic={selectedEntry.topic}
-                      tabId={tab.id}
-                    />
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-        </div>
-      </div>
-
-      <div className="mqtt-publish">
-        <LibraryRow
-          label={t('filterBar.presetLabel')}
-          items={presets}
-          onLoad={(p) => {
-            setPublishTopic(p.topic)
-            setPublishText(p.payload)
-            setQos(p.qos)
-            setRetain(p.retain)
-            setPublishFormat(p.format ?? 'text')
-          }}
-          onSave={(name) =>
-            savePreset(name, {
-              topic: publishTopic,
-              payload: publishText,
-              qos,
-              retain,
-              format: publishFormat,
-            })
-          }
-          onDelete={deletePreset}
-        />
-        <div className="mqtt-publish-row">
-          <label className="field-group">
-            <span className="field-caption">
-              <MessageIcon /> {t('mqtt.publishTopic')}
-            </span>
-            <input
-              type="text"
-              className="mono"
-              value={publishTopic}
-              onChange={(e) => setPublishTopic(e.target.value)}
-            />
-          </label>
-          <label className="field-group">
-            <span className="field-caption">QoS</span>
-            <select value={qos} onChange={(e) => setQos(Number(e.target.value) as 0 | 1 | 2)}>
-              {QOS_OPTIONS.map((q) => (
-                <option key={q} value={q}>
-                  {q}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="checkbox-field">
-            <input type="checkbox" checked={retain} onChange={(e) => setRetain(e.target.checked)} />
-            <span>{t('mqtt.retain')}</span>
-          </label>
-        </div>
-
-        <div className="mqtt-publish-format-row">
-          <div className="seg">
-            <span
-              className={publishFormat === 'text' ? 'on' : ''}
-              onClick={() => setPublishFormat('text')}
-            >
-              {t('mqtt.text')}
-            </span>
-            <span
-              className={publishFormat === 'json' ? 'on' : ''}
-              onClick={() => setPublishFormat('json')}
-            >
-              JSON
-            </span>
-            <span
-              className={publishFormat === 'hex' ? 'on' : ''}
-              onClick={() => setPublishFormat('hex')}
-            >
-              {t('mqtt.hexLabel')}
-            </span>
+                  ))}
+                </div>
+              </>
+            )}
           </div>
-          {publishFormat === 'json' && (
-            <button type="button" onClick={handleFormatJson} disabled={jsonError !== null}>
-              {t('mqtt.format')}
-            </button>
-          )}
-          {jsonError && <span className="mqtt-publish-error">{jsonError}</span>}
-          {hexInvalid && <span className="mqtt-publish-error">{t('mqtt.invalidHex')}</span>}
         </div>
 
-        <label className="field-group">
-          <span className="field-caption">{t('mqtt.payloadLabel')}</span>
-          <textarea
-            className={`mono mqtt-publish-payload ${publishInvalid ? 'invalid' : ''}`}
-            value={publishText}
-            placeholder={
-              publishFormat === 'json'
-                ? '{"key": "value"}'
-                : publishFormat === 'hex'
-                  ? t('send.hexPlaceholder')
-                  : t('mqtt.messagePayload')
-            }
-            onChange={(e) => setPublishText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-                e.preventDefault()
-                handlePublish()
+        <div className="mqtt-publish">
+          <div className="mqtt-publish-toolbar">
+            <LibraryRow
+              label={t('filterBar.presetLabel')}
+              items={presets}
+              onLoad={(p) => {
+                setPublishTopic(p.topic)
+                setPublishText(p.payload)
+                setQos(p.qos)
+                setRetain(p.retain)
+                setPublishFormat(p.format ?? 'text')
+              }}
+              onSave={(name) =>
+                savePreset(name, {
+                  topic: publishTopic,
+                  payload: publishText,
+                  qos,
+                  retain,
+                  format: publishFormat,
+                })
               }
-            }}
-            disabled={tab.status !== 'open'}
-          />
-        </label>
-        <button
-          type="button"
-          onClick={handlePublish}
-          disabled={tab.status !== 'open' || !publishTopic || publishInvalid || sending}
-        >
-          {sending ? t('mqtt.publishing') : t('mqtt.publish')}
-        </button>
+              onDelete={deletePreset}
+            />
+            <button
+              type="button"
+              className="mqtt-publish-clear"
+              onClick={() => clearTopics(tab.id)}
+              disabled={topicCount === 0}
+            >
+              <TrashIcon /> {t('monitor.clear')}
+            </button>
+          </div>
+
+          <div className="mqtt-publish-main">
+            <label className="field-group mqtt-publish-topic">
+              <span className="field-caption">
+                <MessageIcon /> {t('mqtt.publishTopic')}
+              </span>
+              <div className="publish-topic-row">
+                <input
+                  type="text"
+                  className="mono"
+                  value={publishTopic}
+                  onChange={(e) => setPublishTopic(e.target.value)}
+                />
+
+                <button
+                  type="button"
+                  className="mqtt-publish-go"
+                  onClick={handlePublish}
+                  disabled={tab.status !== 'open' || !publishTopic || publishInvalid || sending}
+                >
+                  {sending ? t('mqtt.publishing') : t('mqtt.publish')}
+                </button>
+              </div>
+            </label>
+            <div className="mqtt-publish-subrow">
+              <label className="checkbox-field mqtt-publish-retain">
+                <input
+                  type="checkbox"
+                  checked={retain}
+                  onChange={(e) => setRetain(e.target.checked)}
+                />
+                <span>{t('mqtt.retain')}</span>
+              </label>
+              <label className="mqtt-publish-qos">
+                <span className="field-caption">QoS</span>
+                <select value={qos} onChange={(e) => setQos(Number(e.target.value) as 0 | 1 | 2)}>
+                  {QOS_OPTIONS.map((q) => (
+                    <option key={q} value={q}>
+                      {q}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          </div>
+
+          <div className="mqtt-publish-meta">
+            <label className="field-group mqtt-publish-format">
+              <span className="field-caption">{t('mqtt.format')}</span>
+              <div className="format-json">
+                <select
+                  value={publishFormat}
+                  onChange={(e) => setPublishFormat(e.target.value as MqttPublishFormat)}
+                >
+                  <option value="text">{t('mqtt.text')}</option>
+                  <option value="json">JSON</option>
+                  <option value="hex">{t('mqtt.hexLabel')}</option>
+                </select>
+
+                {publishFormat === 'json' && (
+                  <button
+                    type="button"
+                    onClick={handleFormatJson}
+                    disabled={jsonError !== null}
+                    className="mqtt-format-now"
+                  >
+                    {t('mqtt.format')}
+                  </button>
+                )}
+              </div>
+            </label>
+
+            <span className="mqtt-publish-errors">
+              {jsonError && <span className="mqtt-publish-error">{jsonError}</span>}
+              {hexInvalid && <span className="mqtt-publish-error">{t('mqtt.invalidHex')}</span>}
+            </span>
+            <label className="field-group mqtt-publish-payload-group">
+              <span className="field-caption">{t('mqtt.payloadLabel')}</span>
+              <textarea
+                className={`mono mqtt-publish-payload ${publishInvalid ? 'invalid' : ''}`}
+                value={publishText}
+                placeholder={
+                  publishFormat === 'json'
+                    ? '{"key": "value"}'
+                    : publishFormat === 'hex'
+                      ? t('send.hexPlaceholder')
+                      : t('mqtt.messagePayload')
+                }
+                onChange={(e) => setPublishText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                    e.preventDefault()
+                    handlePublish()
+                    return
+                  }
+                  if (publishFormat === 'json') handleJsonTextareaKeyDown(e, setPublishText)
+                }}
+                disabled={tab.status !== 'open'}
+              />
+            </label>
+          </div>
+        </div>
       </div>
     </div>
   )

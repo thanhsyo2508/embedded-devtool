@@ -1200,7 +1200,13 @@
     "theme": {
       "system": "hệ thống",
       "dark": "tối",
-      "light": "sáng"
+      "light": "sáng",
+      "light-hc": "sáng (tương phản cao)",
+      "dark-hc": "tối (tương phản cao)",
+      "solarized": "solarized",
+      "nord": "nord",
+      "solarized-light": "solarized (sáng)",
+      "nord-light": "nord (sáng)"
     },
     "feedback": "Phản hồi",
     "sendFeedback": "Gửi phản hồi",
