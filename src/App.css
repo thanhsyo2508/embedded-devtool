@@ -3496,7 +3496,6 @@ input[type='checkbox']:disabled {
   .mqtt-publish-main .mqtt-publish-subrow {
     flex-wrap: nowrap;
   }
-
 }
 
 @container (max-width: 1100px) {
@@ -4720,7 +4719,6 @@ kbd {
   .shortcut-overlay-grid {
     grid-template-columns: 1fr;
   }
-  
 }
 
 /* ---- script panel ---- */
