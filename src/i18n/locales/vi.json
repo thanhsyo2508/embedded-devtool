@@ -356,6 +356,7 @@
     "url": "URL",
     "brokerHost": "Broker host",
     "clientId": "Client ID",
+    "randomClientId": "Ngẫu nhiên",
     "usernameOptional": "Tên đăng nhập (tùy chọn)",
     "passwordOptional": "Mật khẩu (tùy chọn)",
     "subscribeTopic": "Topic đăng ký",

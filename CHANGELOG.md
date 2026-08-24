@@ -6,6 +6,16 @@
 
 ## Unreleased
 
+- **Added a "Random" button next to the MQTT Client ID field** in the
+  connect dialog, to generate a fresh random ID in one click instead of
+  editing it by hand.
+- **Fixed the MQTT Topics view going silent after an app restart.** From the
+  second launch on, the topic tree stopped showing new messages even though
+  the raw log kept receiving them — the "events wired once" flag was being
+  saved to disk and restored, so the message listener never re-registered.
+  That flag now stays session-only; only the explorer split ratio is
+  remembered across restarts.
+
 ## v0.1.13 — 2026-08-07
 
 - **The MQTT publish payload editor now auto-closes `{`/`[`/`"` and

@@ -234,6 +234,21 @@ export const useMqttStore = create<MqttState>()(
         }))
       },
     }),
-    { name: 'edt-mqtt' },
+    {
+      name: 'edt-mqtt',
+      // Only the explorer split ratio is worth keeping across restarts.
+      // Topic history and subscription state are transient session data, and
+      // `eventsWired` must never be rehydrated: a persisted `true` makes
+      // wireEventsOnce skip registering the mqtt://message listener on the
+      // next launch, so the Topics view silently stops showing messages while
+      // the raw log (a different listener) keeps working. The custom merge
+      // also discards any stale blob persisted before partialize existed.
+      partialize: (state) => ({ explorerSplit: state.explorerSplit }),
+      merge: (persisted, current) => ({
+        ...current,
+        explorerSplit:
+          (persisted as { explorerSplit?: number }).explorerSplit ?? current.explorerSplit,
+      }),
+    },
   ),
 )

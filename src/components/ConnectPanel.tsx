@@ -886,10 +886,19 @@ export function ConnectPanel({
                 />
               </label>
             </div>
-            <label className="field-group">
+            <div className="field-group">
               <span className="field-caption">{t('connect.clientId')}</span>
-              <input type="text" value={clientId} onChange={(e) => setClientId(e.target.value)} />
-            </label>
+              <div className="field-row">
+                <input type="text" value={clientId} onChange={(e) => setClientId(e.target.value)} />
+                <button
+                  type="button"
+                  title={t('connect.randomClientId')}
+                  onClick={() => setClientId(`edt-${Math.random().toString(36).slice(2, 10)}`)}
+                >
+                  {t('connect.randomClientId')}
+                </button>
+              </div>
+            </div>
             <div className="field-grid">
               <label className="field-group">
                 <span className="field-caption">{t('connect.usernameOptional')}</span>
