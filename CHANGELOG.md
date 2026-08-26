@@ -6,6 +6,8 @@
 
 ## Unreleased
 
+## v0.1.14 — 2026-08-07
+
 - **Added a "Random" button next to the MQTT Client ID field** in the
   connect dialog, to generate a fresh random ID in one click instead of
   editing it by hand.
