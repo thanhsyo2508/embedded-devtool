@@ -10,6 +10,10 @@ export interface QuickCommand {
    * undefined means "inherit the tab's current setting", same as before
    * this field existed. */
   lineEnding?: LineEnding
+  /** Whether the template is JSON; preserved separately because placeholders make it temporarily invalid JSON. */
+  isJson?: boolean
+  /** Current inline values, persisted independently from the immutable template. */
+  parameterValues?: Record<string, string>
 }
 
 export interface QuickCommandProfile extends LibraryItem {

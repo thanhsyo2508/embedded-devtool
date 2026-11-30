@@ -1,7 +1,7 @@
 {
   "name": "edt",
   "private": true,
-  "version": "0.1.14",
+  "version": "0.1.15",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,7 +11,7 @@
     "lint": "eslint .",
     "test": "vitest run",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "node scripts/format-check.mjs"
   },
   "dependencies": {
     "@tanstack/react-virtual": "^3.14.5",

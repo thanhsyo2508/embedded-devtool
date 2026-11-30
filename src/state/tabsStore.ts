@@ -72,6 +72,7 @@ import {
 import type { InstalledPlugin } from './pluginLibraryStore'
 import { usePlotStore } from './plotStore'
 import { useSwdWatchStore } from './swdWatchStore'
+import { LineBuffer } from '../lib/lineBuffer'
 
 export interface LogLine {
   seq: number
@@ -304,7 +305,7 @@ export interface TabState {
    * disconnects (or is replaced by a newer connection). */
   peerAddress?: string
   connectionConfig: ConnectionConfig
-  lines: LogLine[]
+  lines: LineBuffer
   pendingBytes: number[]
   pendingAtMs: number | null
   firstLineAtMs: number | null
@@ -492,6 +493,7 @@ export const LINE_ENDING_BYTES: Record<LineEnding, number[]> = {
 // whichever triggers first.
 const STALE_FLUSH_MS = 400
 const MAX_PENDING_BYTES = 8192
+const MAX_QUEUED_RX_BYTES = 4 * 1024 * 1024
 
 // Splits `bytes` into complete lines per the configured newline mode,
 // returning any trailing partial line unconsumed. For 'lf' mode, a stray
@@ -533,6 +535,7 @@ function appendBytesToTab(
   tab: TabState,
   incoming: number[],
   onNewLines?: (lines: LogLine[]) => void,
+  droppedBytes = 0,
 ): TabState {
   const now = performance.now()
   const { newline, maxLinesPerTab, encoding } = useSettingsStore.getState()
@@ -541,19 +544,32 @@ function appendBytesToTab(
 
   let nextSeq = tab.nextSeq
   let firstLineAtMs = tab.firstLineAtMs
-  const newLines: LogLine[] = splitBytes.map((lineBytes) => {
-    const atMs = tab.pendingAtMs ?? now
-    if (firstLineAtMs === null) firstLineAtMs = atMs
-    const text = bytesToText(lineBytes, encoding)
-    return {
+  const newLines: LogLine[] = []
+  if (droppedBytes > 0) {
+    newLines.push({
       seq: nextSeq++,
-      atMs,
-      bytes: lineBytes,
-      text,
-      level: detectLogLevel(text),
-      direction: 'rx',
-    }
-  })
+      atMs: now,
+      bytes: [],
+      text: `[WARN] Display queue overloaded; ${droppedBytes} byte(s) omitted from the monitor.`,
+      level: 'warn',
+      direction: 'rx' as const,
+    })
+  }
+  newLines.push(
+    ...splitBytes.map((lineBytes) => {
+      const atMs = tab.pendingAtMs ?? now
+      if (firstLineAtMs === null) firstLineAtMs = atMs
+      const text = bytesToText(lineBytes, encoding)
+      return {
+        seq: nextSeq++,
+        atMs,
+        bytes: lineBytes,
+        text,
+        level: detectLogLevel(text),
+        direction: 'rx' as const,
+      }
+    }),
+  )
 
   let remaining = bytes.slice(consumedUpTo)
   let pendingAtMs = remaining.length > 0 ? (tab.pendingAtMs ?? now) : null
@@ -568,7 +584,7 @@ function appendBytesToTab(
       bytes: remaining,
       text,
       level: detectLogLevel(text),
-      direction: 'rx',
+      direction: 'rx' as const,
     })
     remaining = []
     pendingAtMs = null
@@ -576,11 +592,7 @@ function appendBytesToTab(
 
   if (newLines.length > 0) onNewLines?.(newLines)
 
-  const mergedLines = newLines.length > 0 ? [...tab.lines, ...newLines] : tab.lines
-  const trimmed =
-    mergedLines.length > maxLinesPerTab
-      ? mergedLines.slice(mergedLines.length - maxLinesPerTab)
-      : mergedLines
+  const trimmed = tab.lines.append(newLines, maxLinesPerTab)
 
   return {
     ...tab,
@@ -611,11 +623,7 @@ function commitPendingLine(tab: TabState, encoding: Encoding, maxLinesPerTab: nu
     level,
     direction: 'rx',
   }
-  const mergedLines = [...tab.lines, line]
-  const trimmed =
-    mergedLines.length > maxLinesPerTab
-      ? mergedLines.slice(mergedLines.length - maxLinesPerTab)
-      : mergedLines
+  const trimmed = tab.lines.append([line], maxLinesPerTab)
   return {
     ...tab,
     lines: trimmed,
@@ -630,10 +638,17 @@ function commitPendingLine(tab: TabState, encoding: Encoding, maxLinesPerTab: nu
 
 function bytesToText(bytes: number[], encoding: Encoding): string {
   if (encoding === 'ascii') {
-    return bytes.map((b) => (b >= 0x20 && b < 0x7f ? String.fromCharCode(b) : '.')).join('')
+    const chars = new Array<string>(bytes.length)
+    for (let i = 0; i < bytes.length; i++) {
+      const byte = bytes[i]
+      chars[i] = byte >= 0x20 && byte < 0x7f ? String.fromCharCode(byte) : '.'
+    }
+    return chars.join('')
   }
-  return new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(bytes))
+  return UTF8_DECODER.decode(new Uint8Array(bytes))
 }
+
+const UTF8_DECODER = new TextDecoder('utf-8', { fatal: false })
 
 function connectionLabelFor(config: ConnectionConfig): string {
   switch (config.kind) {
@@ -922,26 +937,104 @@ export const useTabsStore = create<TabsStore>((set, get) => ({
     setInterval(() => get().tickModbusPolls(), 200)
     setInterval(() => get().tickSilenceAlerts(), 1000)
 
-    // Shared by onSerialData/onNetworkData below — a tab's id is all either
-    // event source is keyed by, so incoming bytes are handled identically
-    // regardless of transport.
-    const handleIncomingData = (batch: { id: string; data: number[] }) => {
+    // Bound synchronous parsing and queued bytes so sustained input cannot
+    // monopolize the WebView or grow memory without limit. If the display
+    // queue overflows, discard its oldest bytes and add a visible gap warning.
+    const incomingQueues = new Map<
+      string,
+      {
+        batches: number[][]
+        offset: number
+        queuedBytes: number
+        droppedBytes: number
+        scheduled: boolean
+      }
+    >()
+    const processIncomingBytes = (id: string, data: number[]) => {
       let newLines: LogLine[] = []
+      let droppedBytes = 0
+      const queue = incomingQueues.get(id)
+      if (queue) {
+        droppedBytes = queue.droppedBytes
+        queue.droppedBytes = 0
+      }
       set((state) => ({
         tabs: state.tabs.map((tab) =>
-          tab.id === batch.id
-            ? appendBytesToTab(tab, batch.data, (lines) => {
-                newLines = lines
-              })
+          tab.id === id
+            ? appendBytesToTab(
+                tab,
+                data,
+                (lines) => {
+                  newLines = lines
+                },
+                droppedBytes,
+              )
             : tab,
         ),
       }))
 
-      const tab = get().tabs.find((t) => t.id === batch.id)
-      if (tab) handleModbusBytes(tab, batch.data, get)
+      const tab = get().tabs.find((t) => t.id === id)
+      if (tab) handleModbusBytes(tab, data, get)
+      const receivedLines = newLines.filter((line) => line.bytes.length > 0)
+      if (receivedLines.length > 0 && tab?.triggers.length)
+        void runTriggers(tab, receivedLines, get)
+    }
 
-      if (newLines.length === 0) return
-      if (tab && tab.triggers.length > 0) void runTriggers(tab, newLines, get)
+    const drainIncomingQueue = (id: string) => {
+      const queue = incomingQueues.get(id)
+      if (!queue) return
+      const batch = queue.batches[0]
+      if (!batch) {
+        if (queue.droppedBytes > 0) processIncomingBytes(id, [])
+        queue.scheduled = false
+        incomingQueues.delete(id)
+        return
+      }
+
+      const end = Math.min(queue.offset + 32 * 1024, batch.length)
+      const chunk = batch.slice(queue.offset, end)
+      queue.queuedBytes -= chunk.length
+      processIncomingBytes(id, chunk)
+      queue.offset = end
+      if (queue.offset >= batch.length) {
+        queue.batches.shift()
+        queue.offset = 0
+      }
+
+      if (queue.batches.length > 0) setTimeout(() => drainIncomingQueue(id), 0)
+      else {
+        queue.scheduled = false
+        incomingQueues.delete(id)
+      }
+    }
+
+    const handleIncomingData = (batch: { id: string; data: number[] }) => {
+      let queue = incomingQueues.get(batch.id)
+      if (!queue) {
+        queue = { batches: [], offset: 0, queuedBytes: 0, droppedBytes: 0, scheduled: false }
+        incomingQueues.set(batch.id, queue)
+      }
+      queue.batches.push(batch.data)
+      queue.queuedBytes += batch.data.length
+      while (queue.queuedBytes > MAX_QUEUED_RX_BYTES && queue.batches.length > 0) {
+        const oldest = queue.batches[0]
+        const availableBytes = oldest.length - queue.offset
+        const excess = queue.queuedBytes - MAX_QUEUED_RX_BYTES
+        const dropBytes = Math.min(excess, availableBytes)
+        if (dropBytes >= availableBytes) {
+          queue.batches.shift()
+          queue.offset = 0
+        } else {
+          queue.batches[0] = oldest.slice(queue.offset + dropBytes)
+          queue.offset = 0
+        }
+        queue.queuedBytes -= dropBytes
+        queue.droppedBytes += dropBytes
+      }
+      if (!queue.scheduled) {
+        queue.scheduled = true
+        setTimeout(() => drainIncomingQueue(batch.id), 0)
+      }
     }
 
     void onSerialData(handleIncomingData)
@@ -1074,7 +1167,7 @@ export const useTabsStore = create<TabsStore>((set, get) => ({
       baudRate: req.kind === 'serial' ? req.baudRate : 0,
       status: 'open',
       connectionConfig,
-      lines: [],
+      lines: LineBuffer.empty(),
       pendingBytes: [],
       pendingAtMs: null,
       firstLineAtMs: null,
@@ -1224,6 +1317,10 @@ export const useTabsStore = create<TabsStore>((set, get) => ({
               ...tab,
               status: 'closed',
               errorMessage: undefined,
+              // Closing the backend port also drops its LogWriter. Keep the
+              // UI state in sync so reconnect can start a fresh log session.
+              isLogging: false,
+              logDir: undefined,
               activePlugins: tab.activePlugins.map((p) => ({ ...p, running: false })),
             }
           : tab,
@@ -1375,11 +1472,7 @@ export const useTabsStore = create<TabsStore>((set, get) => ({
           level: null,
           direction: 'tx',
         }
-        const mergedLines = [...t.lines, txLine]
-        const trimmedLines =
-          mergedLines.length > maxLinesPerTab
-            ? mergedLines.slice(mergedLines.length - maxLinesPerTab)
-            : mergedLines
+        const trimmedLines = t.lines.append([txLine], maxLinesPerTab)
         const withTx = {
           ...t,
           lines: trimmedLines,
@@ -1482,7 +1575,7 @@ export const useTabsStore = create<TabsStore>((set, get) => ({
         tab.id === id
           ? {
               ...tab,
-              lines: [],
+              lines: LineBuffer.empty(),
               pendingBytes: [],
               pendingAtMs: null,
               firstLineAtMs: null,
@@ -1497,7 +1590,7 @@ export const useTabsStore = create<TabsStore>((set, get) => ({
       tabs: state.tabs.map((tab) => {
         if (tab.id !== id) return tab
         if (tab.pausedAtSeq !== null) return { ...tab, pausedAtSeq: null }
-        const lastSeq = tab.lines.length > 0 ? tab.lines[tab.lines.length - 1].seq : -1
+        const lastSeq = tab.lines.length > 0 ? tab.lines.at(-1)!.seq : -1
         return { ...tab, pausedAtSeq: lastSeq }
       }),
     })),

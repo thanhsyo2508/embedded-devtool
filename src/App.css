@@ -972,7 +972,7 @@ body,
 .loglist {
   flex: 1;
   overflow-y: auto;
-  overflow-x: hidden;
+  overflow-x: auto;
   min-height: 0;
 }
 
@@ -1096,8 +1096,6 @@ body,
 .logline .hex {
   flex: none;
   color: var(--text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .logline .hex .hex-changed {
@@ -1112,6 +1110,8 @@ body,
    full width instead of staying clipped to the same 40%. */
 .logline.view-mixed .hex {
   max-width: 40%;
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 
 .logline.view-hex .hex {
@@ -1136,8 +1136,6 @@ body,
 
 .logline .msg {
   color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .logline-repeat {
@@ -1641,22 +1639,22 @@ body,
 /* ---- quick commands bar ---- */
 .quick-commands-bar {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: stretch;
   gap: 6px;
   padding: 5px 10px;
   border-top: 1px solid var(--border);
   flex: none;
   min-width: 0;
-  overflow-x: auto;
+  overflow-x: hidden;
 }
 
-/* Lets the chip strip wrap onto multiple rows instead of scrolling
-   horizontally, for profiles with enough commands that a single row makes
-   older ones hard to reach — see QuickCommandsBar's `wrapped` toggle. */
-.quick-commands-bar.wrapped {
-  align-items: flex-start;
-  overflow-x: hidden;
+.quick-command-toolbar {
+  display: flex;
+  align-items: center;
   flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
 }
 
 .quick-command-profile-select {
@@ -1672,15 +1670,14 @@ body,
 .quick-command-chips {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
+  width: 100%;
   min-width: 0;
 }
 
-/* Row mode: the chip strip drops onto its own full-width line below the
-   profile controls (forced by flex-basis 100% inside the wrapping bar
-   above) and lays out one command per row instead of side-by-side pills. */
+/* Row mode expands each command and shows its details. */
 .quick-command-chips.wrapped {
-  flex: 0 0 100%;
   flex-direction: column;
   align-items: stretch;
   gap: 4px;
@@ -1697,7 +1694,60 @@ body,
   background: var(--panel);
   font-size: 12px;
   white-space: nowrap;
+  cursor: grab;
+}
+
+.quick-command-chip.dragging {
+  opacity: 0.45;
+  cursor: grabbing;
+}
+
+.quick-command-chip.drop-target {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.quick-command-chip > .quick-command-label {
+  border: 0;
+  padding: 0 4px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
   cursor: pointer;
+}
+
+.quick-command-inline-parameter {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.quick-command-inline-parameter input {
+  width: 72px;
+  min-width: 48px;
+  height: 24px;
+  padding: 2px 5px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+
+.quick-command-chip > .quick-command-label {
+  flex: none;
+}
+
+.quick-command-chips.wrapped .quick-command-chip {
+  flex-wrap: wrap;
+  white-space: normal;
+}
+
+.quick-command-chips.wrapped .quick-command-inline-parameter input {
+  width: 100px;
 }
 
 .quick-command-chip:hover {
@@ -2002,6 +2052,381 @@ input[type='checkbox']:disabled {
   overflow-y: auto;
   box-shadow: var(--shadow-lg);
   animation: panel-slide-in-right var(--transition-med);
+}
+
+/* ---- workspace idea notes ---- */
+.idea-notes-overlay {
+  z-index: 20;
+  padding: 0;
+  background: transparent;
+  pointer-events: none;
+}
+
+.idea-notes-panel {
+  position: absolute;
+  container-type: inline-size;
+  container-name: idea-notes-window;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow-lg);
+  pointer-events: auto;
+  resize: none;
+  animation: panel-slide-in-right var(--transition-med);
+}
+
+.idea-notes-header {
+  min-height: 72px;
+  padding: 12px 16px 12px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--panel) 90%, var(--accent) 10%);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.idea-notes-header:active {
+  cursor: grabbing;
+}
+
+.idea-notes-heading,
+.idea-notes-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.idea-notes-mark,
+.idea-notes-empty-icon {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  border-radius: 10px;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--panel));
+}
+
+.idea-notes-kicker,
+.idea-notes-list-label {
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.11em;
+}
+
+.idea-notes-header h2 {
+  margin: 2px 0 0;
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.idea-notes-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.idea-notes-workspace {
+  min-height: 0;
+  flex: 1;
+  display: flex;
+}
+
+.idea-notes-list {
+  width: 250px;
+  flex: none;
+  overflow-y: auto;
+  padding: 14px 10px;
+  border-right: 1px solid var(--border);
+  background: color-mix(in srgb, var(--panel) 92%, var(--bg));
+}
+
+.idea-notes-list-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px 10px;
+}
+
+.idea-notes-count {
+  min-width: 20px;
+  padding: 2px 6px;
+  border-radius: 10px;
+  color: var(--text-muted);
+  background: var(--bg);
+  text-align: center;
+  letter-spacing: 0;
+}
+
+.idea-note-item {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 4px;
+  padding: 10px 9px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.idea-note-item:hover {
+  background: color-mix(in srgb, var(--bg) 70%, transparent);
+}
+
+.idea-note-item.active {
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+  background: color-mix(in srgb, var(--accent) 9%, var(--panel));
+}
+
+.idea-note-item-title {
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.idea-note-item-preview {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.idea-note-item-time {
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.idea-notes-list-empty {
+  padding: 8px;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.idea-notes-editor {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 12px 20px 14px;
+  background:
+    linear-gradient(color-mix(in srgb, var(--border) 20%, transparent) 1px, transparent 1px) 0 0 /
+      100% 28px,
+    var(--panel);
+}
+
+.idea-notes-editor-toolbar {
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+
+.idea-notes-editor-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.idea-notes-list-toggle {
+  display: none;
+  flex: none;
+}
+
+.idea-notes-save-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.idea-notes-save-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #78b889;
+  box-shadow: 0 0 0 3px color-mix(in srgb, #78b889 16%, transparent);
+}
+
+.idea-notes-delete {
+  color: var(--text-muted);
+}
+
+.idea-notes-delete:hover {
+  color: var(--danger, #e06c75);
+}
+
+.idea-notes-title-input {
+  width: 100%;
+  padding: 4px 0 12px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 20px;
+  font-weight: 650;
+}
+
+.idea-notes-title-input:focus,
+.idea-notes-body-input:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+.idea-notes-body-input {
+  min-height: 0;
+  flex: 1;
+  resize: none;
+  padding: 15px 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 28px;
+}
+
+.idea-notes-body-input::placeholder,
+.idea-notes-title-input::placeholder {
+  color: var(--text-muted);
+  opacity: 0.75;
+}
+
+.idea-notes-editor-footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 9px;
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.idea-notes-empty-state {
+  max-width: 340px;
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+}
+
+.idea-notes-empty-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+}
+
+.idea-notes-empty-state h3 {
+  margin: 4px 0 0;
+  color: var(--text);
+  font-size: 15px;
+}
+
+.idea-notes-empty-state p {
+  margin: 0 0 5px;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.idea-notes-resize-handle {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  z-index: 2;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 0 0 10px 0;
+  background: transparent;
+  cursor: nwse-resize;
+  touch-action: none;
+}
+
+.idea-notes-resize-handle::after {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid var(--text-muted);
+  border-bottom: 2px solid var(--text-muted);
+  content: '';
+  opacity: 0.75;
+}
+
+@media (max-width: 620px) {
+  .idea-notes-list {
+    width: 38%;
+  }
+
+  .idea-notes-editor {
+    padding-right: 12px;
+    padding-left: 12px;
+  }
+
+  .idea-notes-header {
+    padding-right: 10px;
+    padding-left: 12px;
+  }
+
+  .idea-notes-add {
+    font-size: 0;
+    gap: 0;
+  }
+
+  .idea-notes-add svg {
+    width: 18px;
+    height: 18px;
+  }
+}
+
+@container idea-notes-window (max-width: 620px) {
+  .idea-notes-list {
+    display: none;
+  }
+
+  .idea-notes-list-toggle {
+    display: inline-flex;
+  }
+
+  .idea-notes-panel.show-notes-list .idea-notes-list {
+    position: absolute;
+    inset: 72px auto 0 0;
+    z-index: 3;
+    display: flex;
+    width: min(250px, 78%);
+    flex-direction: column;
+    border-right: 1px solid var(--border);
+    background: var(--panel);
+    box-shadow: var(--shadow-lg);
+  }
 }
 
 .settings-header {
@@ -2655,12 +3080,53 @@ input[type='checkbox']:disabled {
   row-gap: 6px;
 }
 
+.plot-zoom-controls {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border);
+}
+
+.plot-zoom-controls button[aria-label] {
+  min-width: 30px;
+  padding-inline: 7px;
+  font-size: 15px;
+  line-height: 1;
+}
+
+.plot-zoom-controls .plot-clear-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
 .plot-canvas {
   flex: 1;
   min-height: 0;
   padding: 8px;
   overflow: auto;
   position: relative;
+}
+
+.plot-empty-state {
+  position: absolute;
+  inset: 8px;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+  pointer-events: none;
+}
+
+.plot-empty-state code {
+  color: var(--text);
+  font-family: ui-monospace, Consolas, monospace;
 }
 
 /* Axis/grid/series colors are set via JS options (uPlot draws them on

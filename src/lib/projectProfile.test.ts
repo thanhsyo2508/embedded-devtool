@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { buildProjectProfile, connectionConfigToOpenRequest } from './projectProfile'
 import { makePane } from './layoutTree'
 import type { ConnectionConfig, TabState } from '../state/tabsStore'
+import { LineBuffer } from './lineBuffer'
 
 function makeTab(
   overrides: Partial<TabState> & { id: string; connectionConfig: ConnectionConfig },
@@ -12,7 +13,7 @@ function makeTab(
     portName: '',
     baudRate: 0,
     status: 'open',
-    lines: [],
+    lines: LineBuffer.empty(),
     pendingBytes: [],
     pendingAtMs: null,
     firstLineAtMs: null,

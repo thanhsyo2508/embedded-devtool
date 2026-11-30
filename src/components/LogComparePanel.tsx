@@ -30,7 +30,7 @@ export function LogComparePanel({ onClose }: { onClose: () => void }) {
   const loadFromTab = (tabId: string, side: 'left' | 'right') => {
     const tab = tabs.find((tb) => tb.id === tabId)
     if (!tab) return
-    const text = tab.lines.map((l) => l.text).join('\n')
+    const text = Array.from(tab.lines, (line) => line.text).join('\n')
     if (side === 'left') setLeftText(text)
     else setRightText(text)
   }

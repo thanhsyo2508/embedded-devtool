@@ -38,30 +38,45 @@ fn greet(name: &str) -> String {
 }
 
 #[tauri::command]
-fn list_serial_ports() -> Result<Vec<PortInfo>, String> {
-    PortManager::list_available_ports().map_err(|e| e.to_string())
+async fn list_serial_ports() -> Result<Vec<PortInfo>, String> {
+    tauri::async_runtime::spawn_blocking(PortManager::list_available_ports)
+        .await
+        .map_err(|e| format!("serial port listing task failed: {e}"))?
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn open_serial_port(
-    manager: tauri::State<Arc<PortManager>>,
+async fn open_serial_port(
+    manager: tauri::State<'_, Arc<PortManager>>,
     req: OpenPortRequest,
 ) -> Result<(), String> {
-    manager.open(req)
+    let manager = manager.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || manager.open(req))
+        .await
+        .map_err(|e| format!("serial open task failed: {e}"))?
 }
 
 #[tauri::command]
-fn close_serial_port(manager: tauri::State<Arc<PortManager>>, id: String) -> Result<(), String> {
-    manager.close(&id)
+async fn close_serial_port(
+    manager: tauri::State<'_, Arc<PortManager>>,
+    id: String,
+) -> Result<(), String> {
+    let manager = manager.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || manager.close(&id))
+        .await
+        .map_err(|e| format!("serial close task failed: {e}"))?
 }
 
 #[tauri::command]
-fn write_serial_port(
-    manager: tauri::State<Arc<PortManager>>,
+async fn write_serial_port(
+    manager: tauri::State<'_, Arc<PortManager>>,
     id: String,
     data: Vec<u8>,
 ) -> Result<(), String> {
-    manager.write(&id, &data)
+    let manager = manager.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || manager.write(&id, &data))
+        .await
+        .map_err(|e| format!("serial write task failed: {e}"))?
 }
 
 /// Backs the trigger/action "write to file" action: appends one matched
@@ -478,52 +493,82 @@ const LOG_ROTATION_BYTES: u64 = 50 * 1024 * 1024;
 /// exceeds `LOG_ROTATION_BYTES`. Returns the directory the files were
 /// written into, for display in the UI.
 #[tauri::command]
-fn start_serial_logging(
+async fn start_serial_logging(
     app: AppHandle,
-    manager: tauri::State<Arc<PortManager>>,
+    manager: tauri::State<'_, Arc<PortManager>>,
     id: String,
 ) -> Result<String, String> {
     let dir = app.path().app_log_dir().map_err(|e| e.to_string())?;
-    manager.start_logging(&id, dir.clone(), LOG_ROTATION_BYTES)?;
+    let manager = manager.inner().clone();
+    let log_dir = dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        manager.start_logging(&id, log_dir, LOG_ROTATION_BYTES)
+    })
+    .await
+    .map_err(|e| format!("serial logging start task failed: {e}"))??;
     Ok(dir.to_string_lossy().to_string())
 }
 
 #[tauri::command]
-fn stop_serial_logging(manager: tauri::State<Arc<PortManager>>, id: String) -> Result<(), String> {
-    manager.stop_logging(&id)
+async fn stop_serial_logging(
+    manager: tauri::State<'_, Arc<PortManager>>,
+    id: String,
+) -> Result<(), String> {
+    let manager = manager.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || manager.stop_logging(&id))
+        .await
+        .map_err(|e| format!("serial logging stop task failed: {e}"))?
 }
 
 #[tauri::command]
-fn is_serial_logging(manager: tauri::State<Arc<PortManager>>, id: String) -> bool {
-    manager.is_logging(&id)
+async fn is_serial_logging(
+    manager: tauri::State<'_, Arc<PortManager>>,
+    id: String,
+) -> Result<bool, String> {
+    let manager = manager.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || manager.is_logging(&id))
+        .await
+        .map_err(|e| format!("serial logging state task failed: {e}"))
 }
 
 /// DTR/RTS are commonly toggled together to trigger the classic
 /// auto-reset-into-bootloader circuit on ESP32/Arduino boards.
 #[tauri::command]
-fn set_serial_dtr(
-    manager: tauri::State<Arc<PortManager>>,
+async fn set_serial_dtr(
+    manager: tauri::State<'_, Arc<PortManager>>,
     id: String,
     level: bool,
 ) -> Result<(), String> {
-    manager.set_dtr(&id, level)
+    let manager = manager.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || manager.set_dtr(&id, level))
+        .await
+        .map_err(|e| format!("serial DTR task failed: {e}"))?
 }
 
 #[tauri::command]
-fn set_serial_rts(
-    manager: tauri::State<Arc<PortManager>>,
+async fn set_serial_rts(
+    manager: tauri::State<'_, Arc<PortManager>>,
     id: String,
     level: bool,
 ) -> Result<(), String> {
-    manager.set_rts(&id, level)
+    let manager = manager.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || manager.set_rts(&id, level))
+        .await
+        .map_err(|e| format!("serial RTS task failed: {e}"))?
 }
 
 /// One-click hard reset (back to running firmware, not the bootloader) —
 /// see `PortManager::reset` for why this needs to pick a strategy per-board
 /// rather than just pulsing RTS.
 #[tauri::command]
-fn reset_serial_port(manager: tauri::State<Arc<PortManager>>, id: String) -> Result<(), String> {
-    manager.reset(&id)
+async fn reset_serial_port(
+    manager: tauri::State<'_, Arc<PortManager>>,
+    id: String,
+) -> Result<(), String> {
+    let manager = manager.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || manager.reset(&id))
+        .await
+        .map_err(|e| format!("serial reset task failed: {e}"))?
 }
 
 /// Holds the OS-level sleep/display-off inhibitor while "keep screen awake"
@@ -553,11 +598,14 @@ fn set_keep_awake(state: tauri::State<KeepAwakeState>, enabled: bool) -> Result<
 }
 
 #[tauri::command]
-fn read_serial_signals(
-    manager: tauri::State<Arc<PortManager>>,
+async fn read_serial_signals(
+    manager: tauri::State<'_, Arc<PortManager>>,
     id: String,
 ) -> Result<SignalStateDto, String> {
-    manager.read_signals(&id)
+    let manager = manager.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || manager.read_signals(&id))
+        .await
+        .map_err(|e| format!("serial signal read task failed: {e}"))?
 }
 
 #[derive(Serialize, Clone)]
@@ -568,12 +616,19 @@ struct PortStateEntry {
 }
 
 #[tauri::command]
-fn serial_port_states(manager: tauri::State<Arc<PortManager>>) -> Vec<PortStateEntry> {
-    manager
-        .states()
-        .into_iter()
-        .map(|(id, state)| PortStateEntry { id, state })
-        .collect()
+async fn serial_port_states(
+    manager: tauri::State<'_, Arc<PortManager>>,
+) -> Result<Vec<PortStateEntry>, String> {
+    let manager = manager.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        manager
+            .states()
+            .into_iter()
+            .map(|(id, state)| PortStateEntry { id, state })
+            .collect()
+    })
+    .await
+    .map_err(|e| format!("serial state query task failed: {e}"))
 }
 
 #[derive(Serialize, Clone)]
@@ -603,11 +658,12 @@ fn emit_batches(
     }
 }
 
-/// M1-T1.6: drains every open port's ring buffer on a ~60fps tick and emits
-/// one batched event per port with data — never per byte/line.
+/// Drains every open port's ring buffer at 20fps and emits one batched event
+/// per port with data — never per byte/line. A larger batch interval reduces
+/// frontend event/render overhead without dropping incoming bytes.
 fn spawn_batch_emitter(app: AppHandle, manager: Arc<PortManager>, event_bus: EventBus) {
     thread::spawn(move || loop {
-        thread::sleep(Duration::from_millis(16));
+        thread::sleep(Duration::from_millis(50));
         emit_batches(
             &app,
             &event_bus,

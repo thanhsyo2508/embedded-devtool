@@ -185,6 +185,7 @@ export function TabStrip({
     <div
       className={`tab-strip ${dragOver ? 'drag-over' : ''}`}
       onDragOver={(e) => {
+        if (!Array.from(e.dataTransfer.types).includes('text/plain')) return
         e.preventDefault()
         setDragOver(true)
       }}
@@ -193,6 +194,7 @@ export function TabStrip({
         setDragOver(false)
       }}
       onDrop={(e) => {
+        if (!Array.from(e.dataTransfer.types).includes('text/plain')) return
         e.preventDefault()
         setDragOver(false)
         const tabId = e.dataTransfer.getData('text/plain')
@@ -208,8 +210,11 @@ export function TabStrip({
             e.dataTransfer.setData('text/plain', tab.id)
             e.dataTransfer.effectAllowed = 'move'
           }}
-          onDragOver={(e) => e.preventDefault()}
+          onDragOver={(e) => {
+            if (Array.from(e.dataTransfer.types).includes('text/plain')) e.preventDefault()
+          }}
           onDrop={(e) => {
+            if (!Array.from(e.dataTransfer.types).includes('text/plain')) return
             e.preventDefault()
             // Stop the strip-level handler from also firing a plain
             // move-to-pane, which would fight the reorder below.

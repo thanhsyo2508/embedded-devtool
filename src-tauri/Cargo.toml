@@ -1,6 +1,6 @@
 [package]
 name = "edt"
-version = "0.1.14"
+version = "0.1.15"
 description = "Embedded DevTool"
 authors = ["EDT Contributors"]
 edition = "2021"

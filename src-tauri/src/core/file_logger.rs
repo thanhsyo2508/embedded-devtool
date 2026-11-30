@@ -12,6 +12,8 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+const MAX_TIMESTAMP_PENDING_BYTES: usize = 64 * 1024;
+
 #[derive(Debug, Clone)]
 pub struct LogWriterConfig {
     pub directory: PathBuf,
@@ -126,35 +128,47 @@ impl LogWriter {
                 line_end_positions.push(i);
             }
         }
-        if line_end_positions.is_empty() {
-            return Ok(());
-        }
-
         let mut consumed_upto = 0;
         for end in line_end_positions {
-            let line = &self.ts_pending[consumed_upto..=end];
-            let prefixed = format!("[{}] ", now_epoch_ms());
-            let entry_len = prefixed.len() as u64 + line.len() as u64;
-
-            if self.ts_bytes_written > 0
-                && self.ts_bytes_written + entry_len > self.config.max_bytes_per_file
-            {
-                self.ts_part += 1;
-                self.ts_file = open_part(
-                    &self.config.directory,
-                    &self.config.base_name,
-                    self.session_id,
-                    "ts",
-                    self.ts_part,
-                )?;
-                self.ts_bytes_written = 0;
-            }
-            self.ts_file.write_all(prefixed.as_bytes())?;
-            self.ts_file.write_all(line)?;
-            self.ts_bytes_written += entry_len;
+            let line = self.ts_pending[consumed_upto..=end].to_vec();
+            self.write_timestamped_entry(&line)?;
             consumed_upto = end + 1;
         }
         self.ts_pending.drain(..consumed_upto);
+
+        // Binary streams may never contain '\n'. Emit oversized partial
+        // lines in marked chunks so timestamped logging stays memory-bounded;
+        // the raw capture remains byte-exact.
+        while self.ts_pending.len() >= MAX_TIMESTAMP_PENDING_BYTES {
+            let mut chunk: Vec<u8> = self
+                .ts_pending
+                .drain(..MAX_TIMESTAMP_PENDING_BYTES)
+                .collect();
+            chunk.extend_from_slice(b" [continued]\n");
+            self.write_timestamped_entry(&chunk)?;
+        }
+        Ok(())
+    }
+
+    fn write_timestamped_entry(&mut self, line: &[u8]) -> io::Result<()> {
+        let prefixed = format!("[{}] ", now_epoch_ms());
+        let entry_len = prefixed.len() as u64 + line.len() as u64;
+        if self.ts_bytes_written > 0
+            && self.ts_bytes_written + entry_len > self.config.max_bytes_per_file
+        {
+            self.ts_part += 1;
+            self.ts_file = open_part(
+                &self.config.directory,
+                &self.config.base_name,
+                self.session_id,
+                "ts",
+                self.ts_part,
+            )?;
+            self.ts_bytes_written = 0;
+        }
+        self.ts_file.write_all(prefixed.as_bytes())?;
+        self.ts_file.write_all(line)?;
+        self.ts_bytes_written += entry_len;
         Ok(())
     }
 }

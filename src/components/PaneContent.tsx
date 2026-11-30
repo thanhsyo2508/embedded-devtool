@@ -19,7 +19,8 @@ function zoneFromPointer(e: React.DragEvent<HTMLDivElement>): DropZone {
 
 export function PaneContent({ pane, onAddClick }: { pane: PaneNode; onAddClick: () => void }) {
   const { t } = useTranslation()
-  const allTabs = useTabsStore((s) => s.tabs)
+  const activeTabId = pane.activeTabId
+  const activeTab = useTabsStore((s) => s.tabs.find((tab) => tab.id === activeTabId) ?? null)
   const closeTab = useTabsStore((s) => s.closeTab)
   const focusedPaneId = useLayoutStore((s) => s.focusedPaneId)
   const focusPane = useLayoutStore((s) => s.focusPane)
@@ -27,7 +28,6 @@ export function PaneContent({ pane, onAddClick }: { pane: PaneNode; onAddClick: 
   const splitPaneWithTab = useLayoutStore((s) => s.splitPaneWithTab)
   const [dropZone, setDropZone] = useState<DropZone | null>(null)
 
-  const activeTab = allTabs.find((t) => t.id === pane.activeTabId) ?? null
   const isFocused = pane.id === focusedPaneId
 
   const handleCloseTab = (tabId: string) => {
@@ -36,11 +36,13 @@ export function PaneContent({ pane, onAddClick }: { pane: PaneNode; onAddClick: 
   }
 
   const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!Array.from(e.dataTransfer.types).includes('text/plain')) return
     e.preventDefault()
     setDropZone(zoneFromPointer(e))
   }
 
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!Array.from(e.dataTransfer.types).includes('text/plain')) return
     e.preventDefault()
     const tabId = e.dataTransfer.getData('text/plain')
     const zone = dropZone

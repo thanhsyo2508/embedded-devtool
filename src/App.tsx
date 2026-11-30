@@ -5,8 +5,6 @@ import { open, save } from '@tauri-apps/plugin-dialog'
 import { useTranslation } from 'react-i18next'
 import './App.css'
 import { useTabsStore } from './state/tabsStore'
-import { useSftpStore } from './state/sftpStore'
-import { useFtpTreeStore } from './state/ftpTreeStore'
 import { useLayoutStore } from './state/layoutStore'
 import { findPane, findPaneForTab, makePane, mapTabIds, removeTab } from './lib/layoutTree'
 import {
@@ -37,13 +35,15 @@ import { PluginLibraryPanel } from './components/PluginLibraryPanel'
 import { ToastStack } from './components/ToastStack'
 import { NotificationBell } from './components/NotificationBell'
 import { RecentConnectionsMenu } from './components/RecentConnectionsMenu'
-import { CommandPalette, type PaletteCommand } from './components/CommandPalette'
+import { type PaletteCommand } from './components/CommandPalette'
+import { RemotePaletteCommands } from './components/RemotePaletteCommands'
 import { buildDiagnosticBundle } from './lib/diagnosticBundle'
 import { GlobalSearchPanel } from './components/GlobalSearchPanel'
 import { ShortcutOverlay } from './components/ShortcutOverlay'
 import { OnboardingScreen } from './components/OnboardingScreen'
 import { LogComparePanel } from './components/LogComparePanel'
 import { BroadcastSendPanel } from './components/BroadcastSendPanel'
+import { IdeaNotesPanel } from './components/IdeaNotesPanel'
 import { useSearchHandoffStore } from './state/searchHandoffStore'
 import { useMqttStore } from './state/mqttStore'
 import { useUdpStore } from './state/udpStore'
@@ -56,6 +56,7 @@ import {
   GearIcon,
   GlobeIcon,
   PuzzleIcon,
+  NotebookIcon,
   ServerIcon,
   ZapIcon,
 } from './components/icons'
@@ -70,9 +71,46 @@ function App() {
   const wireMqttEventsOnce = useMqttStore((s) => s.wireEventsOnce)
   const wireUdpEventsOnce = useUdpStore((s) => s.wireEventsOnce)
   const wireWsEventsOnce = useWsStore((s) => s.wireEventsOnce)
-  const tabs = useTabsStore((s) => s.tabs)
-  const sftpSessions = useSftpStore((s) => s.sessions)
-  const ftpSessions = useFtpTreeStore((s) => s.sessions)
+  const [showPalette, setShowPalette] = useState(false)
+  const tabSummarySnapshot = useTabsStore((s) =>
+    JSON.stringify(
+      s.tabs.map(({ id, connectionLabel, connectionKind }) => [
+        id,
+        connectionLabel,
+        connectionKind,
+      ]),
+    ),
+  )
+  const tabSummaries = useMemo(
+    () =>
+      (JSON.parse(tabSummarySnapshot) as [string, string, string][]).map(
+        ([id, connectionLabel, connectionKind]) => ({ id, connectionLabel, connectionKind }),
+      ),
+    [tabSummarySnapshot],
+  )
+  const focusedPaneSnapshot = useLayoutStore((s) => {
+    const pane = findPane(s.root, s.focusedPaneId)
+    return pane ? JSON.stringify([pane.id, pane.activeTabId, pane.tabIds]) : ''
+  })
+  const focusedPane = useMemo(() => {
+    if (!focusedPaneSnapshot) return null
+    const [id, activeTabId, tabIds] = JSON.parse(focusedPaneSnapshot) as [
+      string,
+      string | null,
+      string[],
+    ]
+    return { id, activeTabId, tabIds }
+  }, [focusedPaneSnapshot])
+  const focusedPaneActiveTabId = focusedPane?.activeTabId ?? null
+  const focusedTabSnapshot = useTabsStore((s) => {
+    const tab = s.tabs.find((item) => item.id === focusedPaneActiveTabId)
+    return tab ? JSON.stringify([tab.id, tab.connectionKind]) : ''
+  })
+  const focusedTabMeta = useMemo(() => {
+    if (!focusedTabSnapshot) return null
+    const [id, connectionKind] = JSON.parse(focusedTabSnapshot) as [string, string]
+    return { id, connectionKind }
+  }, [focusedTabSnapshot])
   const closeTab = useTabsStore((s) => s.closeTab)
   const clearLines = useTabsStore((s) => s.clearLines)
   const togglePause = useTabsStore((s) => s.togglePause)
@@ -93,11 +131,11 @@ function App() {
   const [showNetScan, setShowNetScan] = useState(false)
   const [showFtp, setShowFtp] = useState(false)
   const [showPlugins, setShowPlugins] = useState(false)
-  const [showPalette, setShowPalette] = useState(false)
   const [showGlobalSearch, setShowGlobalSearch] = useState(false)
   const [showShortcuts, setShowShortcuts] = useState(false)
   const [showLogCompare, setShowLogCompare] = useState(false)
   const [showBroadcast, setShowBroadcast] = useState(false)
+  const [showIdeaNotes, setShowIdeaNotes] = useState(false)
 
   const theme = useSettingsStore((s) => s.theme)
   const fontSize = useSettingsStore((s) => s.fontSize)
@@ -126,7 +164,6 @@ function App() {
   const plotLoadConfig = usePlotStore((s) => s.loadConfig)
 
   const layoutRoot = useLayoutStore((s) => s.root)
-  const focusedPaneId = useLayoutStore((s) => s.focusedPaneId)
   const openTabInFocusedPane = useLayoutStore((s) => s.openTabInFocusedPane)
   const setActiveTabInPane = useLayoutStore((s) => s.setActiveTabInPane)
   const layoutCloseTab = useLayoutStore((s) => s.closeTab)
@@ -212,11 +249,7 @@ function App() {
     })
   }, [restApiEnabled, restApiPort, restApiToken, t])
 
-  const hasAnyTabs = tabs.length > 0
-  const focusedPane = findPane(layoutRoot, focusedPaneId)
-  const focusedTab = focusedPane
-    ? (tabs.find((tab) => tab.id === focusedPane.activeTabId) ?? null)
-    : null
+  const hasAnyTabs = tabSummaries.length > 0
 
   const handleExportDiagnostics = async () => {
     const path = await save({
@@ -245,9 +278,12 @@ function App() {
       plotMathChannels.length > 0 ||
       plotThresholds.length > 0 ||
       plotMqttFields.length > 0
-    const sourceIndex = plotSourceTabId ? tabs.findIndex((tab) => tab.id === plotSourceTabId) : -1
+    const currentTabs = useTabsStore.getState().tabs
+    const sourceIndex = plotSourceTabId
+      ? currentTabs.findIndex((tab) => tab.id === plotSourceTabId)
+      : -1
     const profile = buildProjectProfile(
-      tabs,
+      currentTabs,
       layoutRoot,
       hasPlotterConfig
         ? {
@@ -296,7 +332,7 @@ function App() {
     // rather than leaking invisible connections.
     if (hasAnyTabs) {
       if (!window.confirm(t('app.confirmCloseAllTabs'))) return
-      await Promise.all(tabs.map((tab) => closeTab(tab.id)))
+      await Promise.all(useTabsStore.getState().tabs.map((tab) => closeTab(tab.id)))
     }
 
     const idByIndex = new Map<number, string>()
@@ -405,14 +441,9 @@ function App() {
   // inside that component) since every action needs this component's own
   // setShowX state/handlers; recomputed whenever what a command should do
   // or whether it applies (e.g. "Close tab" needs a focused tab) changes.
-  const paletteCommands: PaletteCommand[] = useMemo(() => {
-    // Only actually built while the palette is open. `tabs` is a dependency
-    // (the command list reflects open tabs and their browsed remote files),
-    // and `tabs` gets a fresh identity on every ~60fps data batch — so
-    // without this guard the whole list, including the nested walk over
-    // every SFTP/FTP tree node, would be rebuilt 60 times a second even
-    // though the palette is closed almost always. CommandPalette isn't
-    // mounted while closed, so returning an empty list here costs nothing.
+  const basePaletteCommands: PaletteCommand[] = useMemo(() => {
+    // Only build the list while the palette is open. Tab summaries contain
+    // metadata only, so RX log updates don't rebuild the command list.
     if (!showPalette) return []
     const navigate = t('commandPalette.category.navigate')
     const project = t('commandPalette.category.project')
@@ -501,7 +532,7 @@ function App() {
         run: () => void handleSaveProject(),
       })
     }
-    if (focusedTab) {
+    if (focusedTabMeta) {
       commands.push(
         {
           id: 'close-tab',
@@ -509,8 +540,8 @@ function App() {
           label: t('commandPalette.closeTab'),
           shortcut: 'Ctrl+W',
           run: () => {
-            void closeTab(focusedTab.id)
-            layoutCloseTab(focusedTab.id)
+            void closeTab(focusedTabMeta.id)
+            layoutCloseTab(focusedTabMeta.id)
           },
         },
         {
@@ -518,12 +549,12 @@ function App() {
           category: tabCategory,
           label: t('commandPalette.clearTab'),
           shortcut: 'Ctrl+L',
-          run: () => clearLines(focusedTab.id),
+          run: () => clearLines(focusedTabMeta.id),
         },
       )
     }
 
-    for (const tab of tabs) {
+    for (const tab of tabSummaries) {
       commands.push({
         id: `switch-tab-${tab.id}`,
         category: tabCategory,
@@ -534,57 +565,6 @@ function App() {
           setShowConnect(false)
         },
       })
-    }
-
-    // Quick-open for remote files already browsed into an SSH tab's SFTP
-    // sidebar (or an FTP tab's own tree) — client-side filter over
-    // already-fetched entries only, not a new recursive backend search
-    // (deliberate v1 scope boundary).
-    const remoteFilesCategory = t('commandPalette.category.remoteFiles')
-    for (const tab of tabs) {
-      if (tab.connectionKind === 'ssh') {
-        const session = sftpSessions[tab.id]
-        if (!session) continue
-        for (const node of Object.values(session.nodes)) {
-          for (const entry of node.entries ?? []) {
-            if (entry.isDir) continue
-            commands.push({
-              id: `remote-open-${tab.id}-${entry.path}`,
-              category: remoteFilesCategory,
-              label: t('commandPalette.openRemoteFile', {
-                path: entry.path,
-                label: tab.connectionLabel,
-              }),
-              run: () => {
-                const pane = findPaneForTab(layoutRoot, tab.id)
-                if (pane) setActiveTabInPane(pane.id, tab.id)
-                void useSftpStore.getState().openFile(tab.id, entry)
-              },
-            })
-          }
-        }
-      } else if (tab.connectionKind === 'ftp') {
-        const session = ftpSessions[tab.id]
-        if (!session) continue
-        for (const node of Object.values(session.nodes)) {
-          for (const entry of node.entries ?? []) {
-            if (entry.isDir) continue
-            commands.push({
-              id: `remote-open-${tab.id}-${entry.path}`,
-              category: remoteFilesCategory,
-              label: t('commandPalette.openRemoteFile', {
-                path: entry.path,
-                label: tab.connectionLabel,
-              }),
-              run: () => {
-                const pane = findPaneForTab(layoutRoot, tab.id)
-                if (pane) setActiveTabInPane(pane.id, tab.id)
-                void useFtpTreeStore.getState().openFile(tab.id, entry)
-              },
-            })
-          }
-        }
-      }
     }
 
     // Capped at 5 — the palette is for quick recall, not a full duplicate
@@ -626,13 +606,11 @@ function App() {
     showPalette,
     t,
     hasAnyTabs,
-    focusedTab,
+    focusedTabMeta,
     plotVisible,
-    tabs,
+    tabSummaries,
     layoutRoot,
     recentConnections,
-    sftpSessions,
-    ftpSessions,
   ])
 
   // M3-T2.2: global keyboard shortcuts. Ctrl on Windows/Linux, Cmd on macOS.
@@ -649,6 +627,7 @@ function App() {
         if (showShortcuts) setShowShortcuts(false)
         else if (showLogCompare) setShowLogCompare(false)
         else if (showBroadcast) setShowBroadcast(false)
+        else if (showIdeaNotes) setShowIdeaNotes(false)
         else if (showPalette) setShowPalette(false)
         else if (showGlobalSearch) setShowGlobalSearch(false)
         else if (showSettings) setShowSettings(false)
@@ -702,19 +681,19 @@ function App() {
       // Ctrl+W (delete word) and Ctrl+L (clear screen) are load-bearing
       // shell keybindings — let an SSH tab's terminal have them instead of
       // treating them as app-level "close tab"/"clear log" shortcuts.
-      const isSshFocused = focusedTab?.connectionKind === 'ssh' && !showConnect
+      const isSshFocused = focusedTabMeta?.connectionKind === 'ssh' && !showConnect
       if (mod && !e.shiftKey && e.key.toLowerCase() === 'w') {
-        if (focusedTab && !isSshFocused) {
+        if (focusedTabMeta && !isSshFocused) {
           e.preventDefault()
-          void closeTab(focusedTab.id)
-          layoutCloseTab(focusedTab.id)
+          void closeTab(focusedTabMeta.id)
+          layoutCloseTab(focusedTabMeta.id)
         }
         return
       }
       if (mod && e.key.toLowerCase() === 'l') {
-        if (focusedTab && !showConnect && !isSshFocused) {
+        if (focusedTabMeta && !showConnect && !isSshFocused) {
           e.preventDefault()
-          clearLines(focusedTab.id)
+          clearLines(focusedTabMeta.id)
         }
         return
       }
@@ -728,9 +707,9 @@ function App() {
         return
       }
       if (!mod && e.key === ' ' && !isTyping) {
-        if (focusedTab && !showConnect) {
+        if (focusedTabMeta && !showConnect) {
           e.preventDefault()
-          togglePause(focusedTab.id)
+          togglePause(focusedTabMeta.id)
         }
       }
     }
@@ -738,7 +717,7 @@ function App() {
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [
-    focusedTab,
+    focusedTabMeta,
     focusedPane,
     showConnect,
     showSettings,
@@ -751,6 +730,7 @@ function App() {
     showShortcuts,
     showLogCompare,
     showBroadcast,
+    showIdeaNotes,
     hasAnyTabs,
     plotVisible,
     closeTab,
@@ -799,6 +779,17 @@ function App() {
               onClick={() => setPlotVisible(!plotVisible)}
             >
               <ChartIcon />
+            </button>
+          </div>
+          <div className="topbar-group">
+            <button
+              type="button"
+              className={`icon-button settings-trigger ${showIdeaNotes ? 'on' : ''}`}
+              aria-label={t('app.topbar.ideaNotes')}
+              title={t('app.topbar.ideaNotesTitle')}
+              onClick={() => setShowIdeaNotes(true)}
+            >
+              <NotebookIcon />
             </button>
           </div>
           <div className="topbar-group">
@@ -900,8 +891,18 @@ function App() {
       {showPlugins && <PluginLibraryPanel onClose={() => setShowPlugins(false)} />}
       {showLogCompare && <LogComparePanel onClose={() => setShowLogCompare(false)} />}
       {showBroadcast && <BroadcastSendPanel onClose={() => setShowBroadcast(false)} />}
+      {showIdeaNotes && <IdeaNotesPanel onClose={() => setShowIdeaNotes(false)} />}
       {showPalette && (
-        <CommandPalette commands={paletteCommands} onClose={() => setShowPalette(false)} />
+        <RemotePaletteCommands
+          commands={basePaletteCommands}
+          tabSummaries={tabSummaries}
+          onActivateTab={(tabId) => {
+            const pane = findPaneForTab(useLayoutStore.getState().root, tabId)
+            if (pane) setActiveTabInPane(pane.id, tabId)
+            setShowConnect(false)
+          }}
+          onClose={() => setShowPalette(false)}
+        />
       )}
       {showGlobalSearch && (
         <GlobalSearchPanel

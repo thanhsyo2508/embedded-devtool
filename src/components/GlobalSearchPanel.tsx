@@ -62,7 +62,7 @@ export function GlobalSearchPanel({
     outer: for (const tab of tabs) {
       let countForTab = 0
       for (let i = tab.lines.length - 1; i >= 0; i--) {
-        const line = tab.lines[i]
+        const line = tab.lines.at(i)!
         if (!searchRegex.test(line.text)) continue
         results.push({
           tabId: tab.id,

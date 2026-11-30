@@ -1,4 +1,7 @@
 .agents/
+.claude/worktrees/
+.codegraph/
+graphify-out/
 docs/
 src-tauri/
 package-lock.json

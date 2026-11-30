@@ -19,9 +19,11 @@ export function FilterBar({ tab, visibleCount }: { tab: TabState; visibleCount: 
 
   const matchCounts = useMemo(() => {
     const counts: Record<string, number> = {}
+    if (tab.filters.length === 0 || tab.lines.length === 0) return counts
+    const sample = tab.lines.slice(-5000)
     for (const filter of tab.filters) {
       const re = compileFilter(filter)
-      counts[filter.id] = re ? tab.lines.filter((l) => re.test(l.text)).length : 0
+      counts[filter.id] = re ? sample.filter((l) => re.test(l.text)).length : 0
     }
     return counts
   }, [tab.filters, tab.lines])

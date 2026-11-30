@@ -14,6 +14,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
+use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -219,13 +220,110 @@ fn usb_id_of(info: &serialport::SerialPortInfo) -> Option<UsbId> {
     }
 }
 
+/// Matches by USB serial number when available. Without one, VID/PID is only
+/// safe as a reconnect identity when exactly one such device is present.
+fn matching_usb_port<'a>(
+    target: &UsbId,
+    available: &'a [serialport::SerialPortInfo],
+) -> Option<&'a serialport::SerialPortInfo> {
+    let mut matches = available.iter().filter(|port| {
+        let Some(id) = usb_id_of(port) else {
+            return false;
+        };
+        id.vid == target.vid
+            && id.pid == target.pid
+            && match (&target.serial_number, &id.serial_number) {
+                (Some(expected), Some(actual)) => expected == actual,
+                (None, None) => true,
+                _ => false,
+            }
+    });
+    let first = matches.next()?;
+    if target.serial_number.is_some() || matches.next().is_none() {
+        Some(first)
+    } else {
+        None
+    }
+}
+
+fn same_usb_attachment(
+    left_id: &UsbId,
+    left_port: &str,
+    right_id: &UsbId,
+    right_port: &str,
+) -> bool {
+    if left_id.vid != right_id.vid || left_id.pid != right_id.pid {
+        return false;
+    }
+    match (&left_id.serial_number, &right_id.serial_number) {
+        (Some(left), Some(right)) => left == right,
+        (None, None) => left_port == right_port,
+        _ => false,
+    }
+}
+
 struct ManagedPort {
     config: SerialConfig,
     stream: SerialStream,
     state: PortState,
     usb_id: Option<UsbId>,
     auto_reconnect: bool,
-    logger: Option<LogWriter>,
+    logger: Option<LogWriterHandle>,
+}
+
+enum LogWriterMessage {
+    Write(Vec<u8>),
+    Stop,
+}
+
+/// Moves file I/O off both the serial port lock and the RX batch-emitter
+/// thread. The unbounded channel preserves every logging batch without
+/// back-pressuring serial reads while the filesystem is temporarily slow.
+struct LogWriterHandle {
+    sender: Sender<LogWriterMessage>,
+    worker: Option<thread::JoinHandle<()>>,
+}
+
+impl LogWriterHandle {
+    fn new(mut writer: LogWriter) -> Self {
+        let (sender, receiver) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            while let Ok(message) = receiver.recv() {
+                match message {
+                    LogWriterMessage::Write(bytes) => {
+                        if let Err(error) = writer.write_batch(&bytes) {
+                            eprintln!("log write failed: {error}");
+                        }
+                    }
+                    LogWriterMessage::Stop => break,
+                }
+            }
+        });
+        Self {
+            sender,
+            worker: Some(worker),
+        }
+    }
+
+    fn enqueue(&self, bytes: &[u8]) -> Result<(), String> {
+        self.sender
+            .send(LogWriterMessage::Write(bytes.to_vec()))
+            .map_err(|error| error.to_string())
+    }
+
+    fn stop(&mut self) {
+        let Some(worker) = self.worker.take() else {
+            return;
+        };
+        let _ = self.sender.send(LogWriterMessage::Stop);
+        let _ = worker.join();
+    }
+}
+
+impl Drop for LogWriterHandle {
+    fn drop(&mut self) {
+        self.stop();
+    }
 }
 
 // Each port gets its own lock instead of every port sharing one map-wide
@@ -442,7 +540,7 @@ impl PortManager {
             .ok_or_else(|| format!("port id '{id}' not found"))?;
         let config = LogWriterConfig::new(directory, id, max_bytes_per_file);
         let writer = LogWriter::create(config).map_err(|e| e.to_string())?;
-        port.lock().unwrap().logger = Some(writer);
+        port.lock().unwrap().logger = Some(LogWriterHandle::new(writer));
         Ok(())
     }
 
@@ -450,7 +548,11 @@ impl PortManager {
         let port = self
             .get(id)
             .ok_or_else(|| format!("port id '{id}' not found"))?;
-        port.lock().unwrap().logger = None;
+        let mut logger = port.lock().unwrap().logger.take();
+        if let Some(logger) = logger.as_mut() {
+            // Drain queued batches away from the serial port lock.
+            logger.stop();
+        }
         Ok(())
     }
 
@@ -477,19 +579,33 @@ impl PortManager {
         self.snapshot()
             .into_iter()
             .filter_map(|(id, port)| {
-                let mut mp = port.try_lock().ok()?;
-                if !matches!(mp.state, PortState::Open) {
-                    return None;
-                }
-                let bytes = mp.stream.read().unwrap_or_default();
-                if bytes.is_empty() {
-                    return None;
-                }
-                if let Some(logger) = mp.logger.as_mut() {
-                    if let Err(e) = logger.write_batch(&bytes) {
-                        eprintln!("log write failed for port '{id}': {e}");
+                let bytes = {
+                    let mut mp = port.try_lock().ok()?;
+                    if !matches!(mp.state, PortState::Open) {
+                        return None;
                     }
-                }
+                    let read_error = mp.stream.take_read_error();
+                    if let Some(message) = read_error {
+                        let _ = mp.stream.close();
+                        mp.state = PortState::Error {
+                            message: message.clone(),
+                        };
+                        self.event_bus.publish(Event::Error {
+                            stream_id: id.clone(),
+                            message,
+                        });
+                    }
+                    let bytes = mp.stream.read().unwrap_or_default();
+                    if bytes.is_empty() {
+                        return None;
+                    }
+                    if let Some(logger) = mp.logger.as_ref() {
+                        if let Err(error) = logger.enqueue(&bytes) {
+                            eprintln!("log queue failed for port '{id}': {error}");
+                        }
+                    }
+                    bytes
+                };
                 Some((id, bytes))
             })
             .collect()
@@ -506,8 +622,6 @@ pub fn spawn_reconnect_watcher(manager: Arc<PortManager>) -> thread::JoinHandle<
         let Ok(available) = serial_stream::list_ports() else {
             continue;
         };
-        let available_usb_ids: Vec<UsbId> = available.iter().filter_map(usb_id_of).collect();
-
         // Phase 1: cheap bookkeeping, one port lock at a time — never the
         // whole map at once, so one port's check can't delay another's.
         // Detecting a lost device and closing its (now-dead) stream is fast,
@@ -522,8 +636,10 @@ pub fn spawn_reconnect_watcher(manager: Arc<PortManager>) -> thread::JoinHandle<
             }
             match &mp.state {
                 PortState::Open => {
-                    if let Some(usb_id) = &mp.usb_id {
-                        if !available_usb_ids.contains(usb_id) {
+                    if mp.usb_id.is_some() {
+                        let port_is_listed =
+                            available.iter().any(|p| p.port_name == mp.config.port_name);
+                        if !port_is_listed {
                             let _ = mp.stream.close();
                             let message = "device disconnected".to_string();
                             mp.state = PortState::Error {
@@ -538,10 +654,7 @@ pub fn spawn_reconnect_watcher(manager: Arc<PortManager>) -> thread::JoinHandle<
                 }
                 PortState::Error { .. } => {
                     let Some(usb_id) = &mp.usb_id else { continue };
-                    if let Some(found) = available
-                        .iter()
-                        .find(|p| usb_id_of(p).as_ref() == Some(usb_id))
-                    {
+                    if let Some(found) = matching_usb_port(usb_id, &available) {
                         mp.config.port_name = found.port_name.clone();
                         to_reopen.push((id.clone(), mp.config.clone()));
                     }
@@ -596,7 +709,10 @@ pub fn spawn_hotplug_watcher(event_bus: EventBus) -> thread::JoinHandle<()> {
                 .collect();
 
             for (id, info) in &current {
-                if !known.iter().any(|(kid, _)| kid == id) {
+                if !known
+                    .iter()
+                    .any(|(kid, name)| same_usb_attachment(kid, name, id, &info.port_name))
+                {
                     let port_info = PortInfo::from(info.clone());
                     event_bus.publish(Event::UsbPlugged {
                         port_name: port_info.port_name,
@@ -609,7 +725,10 @@ pub fn spawn_hotplug_watcher(event_bus: EventBus) -> thread::JoinHandle<()> {
                 }
             }
             for (id, port_name) in &known {
-                if !current.iter().any(|(cid, _)| cid == id) {
+                if !current
+                    .iter()
+                    .any(|(cid, info)| same_usb_attachment(id, port_name, cid, &info.port_name))
+                {
                     event_bus.publish(Event::UsbUnplugged {
                         port_name: port_name.clone(),
                     });

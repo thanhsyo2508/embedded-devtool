@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { LogLine } from '../state/tabsStore'
+import { LineBuffer } from '../lib/lineBuffer'
 
 const MAX_SAMPLES = 8
 
@@ -9,7 +10,13 @@ const MAX_SAMPLES = 8
  * current buffer match, and expands on click to preview the first few — so
  * you can tune a pattern against real data before committing to it. An
  * invalid pattern shows a red mark instead of a count. */
-export function RegexPreview({ pattern, lines }: { pattern: string; lines: LogLine[] }) {
+export function RegexPreview({
+  pattern,
+  lines,
+}: {
+  pattern: string
+  lines: LogLine[] | LineBuffer
+}) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
 

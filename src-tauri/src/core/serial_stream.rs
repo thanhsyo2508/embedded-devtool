@@ -11,7 +11,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use crossbeam_channel::{unbounded, Receiver, Sender};
-use serialport::{DataBits, FlowControl, Parity, StopBits};
+use serialport::{ClearBuffer, DataBits, FlowControl, Parity, StopBits};
 
 use super::data_stream::{DataCallback, DataStream};
 use super::ring_buffer::RingBuffer;
@@ -95,6 +95,7 @@ pub struct SerialStream {
     stop_flag: Arc<AtomicBool>,
     buffer: Arc<Mutex<RingBuffer>>,
     callbacks: Arc<Mutex<Vec<DataCallback>>>,
+    read_error: Arc<Mutex<Option<String>>>,
 }
 
 impl SerialStream {
@@ -108,6 +109,7 @@ impl SerialStream {
             stop_flag: Arc::new(AtomicBool::new(false)),
             buffer: Arc::new(Mutex::new(RingBuffer::new(capacity))),
             callbacks: Arc::new(Mutex::new(Vec::new())),
+            read_error: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -115,6 +117,10 @@ impl SerialStream {
     /// total bytes received — see `RingBuffer`).
     pub fn buffered_len(&self) -> usize {
         self.buffer.lock().unwrap().len()
+    }
+
+    pub fn take_read_error(&mut self) -> Option<String> {
+        self.read_error.lock().unwrap().take()
     }
 }
 
@@ -133,6 +139,12 @@ impl DataStream for SerialStream {
             .open()
             .map_err(io::Error::other)?;
 
+        // A serial device may have been transmitting while this app had the
+        // port closed. Discard bytes already queued by the OS/USB driver so
+        // the newly opened session starts with data received from this point
+        // onward, rather than replaying a tail of the previous output.
+        port.clear(ClearBuffer::Input).map_err(io::Error::other)?;
+
         let mut reader_port = port.try_clone().map_err(io::Error::other)?;
         self.port = Some(port);
 
@@ -140,22 +152,38 @@ impl DataStream for SerialStream {
 
         self.stop_flag.store(false, Ordering::SeqCst);
         let stop_flag = self.stop_flag.clone();
+        let read_error = self.read_error.clone();
 
         // Reader thread: only talks to the OS and the channel. It must never
         // do buffer/callback work itself, or a slow consumer would stall the
         // OS read loop and risk overflowing the driver's own buffer.
         self.reader_thread = Some(thread::spawn(move || {
             let mut buf = [0u8; 4096];
+            let mut consecutive_errors = 0u8;
             while !stop_flag.load(Ordering::Relaxed) {
                 match reader_port.read(&mut buf) {
-                    Ok(0) => continue,
+                    Ok(0) => {
+                        consecutive_errors = 0;
+                        continue;
+                    }
                     Ok(n) => {
+                        consecutive_errors = 0;
                         if tx.send(buf[..n].to_vec()).is_err() {
                             break; // pump thread gone, stream closed
                         }
                     }
                     Err(ref e) if e.kind() == io::ErrorKind::TimedOut => continue,
-                    Err(_) => continue, // transient error; keep reading until close()
+                    Err(e) => {
+                        // Allow brief driver hiccups, but don't keep reporting
+                        // an apparently open stream forever after persistent
+                        // unplug/read failures.
+                        consecutive_errors = consecutive_errors.saturating_add(1);
+                        if consecutive_errors >= 10 {
+                            *read_error.lock().unwrap() = Some(e.to_string());
+                            break;
+                        }
+                        thread::sleep(Duration::from_millis(10));
+                    }
                 }
             }
         }));

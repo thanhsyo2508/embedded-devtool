@@ -14,7 +14,9 @@ const MAX_CHANNELS = 8
 /// Returns null for lines that are neither — most serial output is plain
 /// text, not data, and that's expected, not an error.
 function parseLine(text: string): Record<string, number> | null {
-  const kvRegex = /([a-zA-Z_]\w*)\s*[:=]\s*(-?\d+\.?\d*)/g
+  // Accept signed decimals and scientific notation commonly emitted by
+  // embedded firmware (e.g. `temp=-.25`, `voltage=+3.3`, `rate=1.2e-4`).
+  const kvRegex = /([a-zA-Z_]\w*)\s*[:=]\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)/g
   const kv: Record<string, number> = {}
   let match: RegExpExecArray | null
   while ((match = kvRegex.exec(text))) {
@@ -28,7 +30,7 @@ function parseLine(text: string): Record<string, number> | null {
     .filter(Boolean)
   if (tokens.length === 0) return null
   const nums = tokens.map(Number)
-  if (nums.some((n) => Number.isNaN(n))) return null
+  if (nums.some((n) => !Number.isFinite(n))) return null
 
   const positional: Record<string, number> = {}
   nums.forEach((n, i) => {
@@ -356,7 +358,10 @@ export const usePlotStore = create<PlotState>((set, get) => ({
     // Once that picker exists, MQTT data should only ever reach the chart
     // through it, never through this generic fallback.
     if (tab.connectionKind === 'mqtt') return
-    const newLines = tab.lines.filter((l) => l.seq > state.lastProcessedLineSeq)
+    const firstNewLine = tab.lines.findIndexAtOrAfterSequence(state.lastProcessedLineSeq + 1)
+    if (firstNewLine < 0) return
+    const newLines: ReturnType<typeof tab.lines.slice> = []
+    tab.lines.forEachFrom(firstNewLine, (line) => newLines.push(line))
     if (newLines.length === 0) return
 
     const channelOrder = [...state.channelOrder]
@@ -448,7 +453,9 @@ export const usePlotStore = create<PlotState>((set, get) => ({
         : new Array(state.timestamps.length).fill(null)
     }
 
-    const timestamps = [...state.timestamps, Date.now()]
+    // Keep plot timestamps on the same monotonic clock as serial log lines.
+    // Mixing Date.now() with performance.now() stretches the x-axis by years.
+    const timestamps = [...state.timestamps, performance.now()]
     for (const ch of channelOrder) {
       const arr = channelData[ch]
       arr.push(ch === channel ? value : (arr[arr.length - 1] ?? null))

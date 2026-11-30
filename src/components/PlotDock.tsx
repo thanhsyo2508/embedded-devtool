@@ -7,7 +7,7 @@ import { useTranslation } from 'react-i18next'
 import { usePlotStore, type ChartType, type ThresholdComparator } from '../state/plotStore'
 import { useTabsStore } from '../state/tabsStore'
 import { useToastStore } from '../state/toastStore'
-import { computeSpectrum, type FftWindow } from '../lib/fft'
+import { computeSpectrum, FFT_MIN_SAMPLES, type FftWindow } from '../lib/fft'
 import { computeMathChannel, MATH_OPS } from '../lib/plotMath'
 import { measure } from '../lib/plotMeasure'
 import { playBeep } from '../lib/beep'
@@ -84,6 +84,7 @@ const LEGEND_RESERVE_PX = 30
 // with zero data loss, while a 100ms redraw cadence is still smooth to the
 // eye. Mirrors the MQTT-point throttle in mqttStore.
 const PLOT_INGEST_INTERVAL_MS = 100
+const LIVE_WINDOW_SECONDS = 60
 
 export function PlotDock() {
   const { t } = useTranslation()
@@ -147,6 +148,12 @@ export function PlotDock() {
     a: null,
     b: null,
   })
+  const [followLatestState, setFollowLatestState] = useState({
+    sourceTabId,
+    enabled: true,
+  })
+  const followLatest =
+    followLatestState.sourceTabId === sourceTabId ? followLatestState.enabled : true
 
   // XY mode: plot one channel against another (Y vs X) instead of vs time.
   // Local state (a view choice, like measureMode) — the chart is drawn as a
@@ -162,6 +169,25 @@ export function PlotDock() {
 
   const containerRef = useRef<HTMLDivElement>(null)
   const plotRef = useRef<uPlot | null>(null)
+  const chartReadyRef = useRef(false)
+  const adjustingScaleRef = useRef(false)
+  const followLatestRef = useRef(followLatest)
+  useEffect(() => {
+    followLatestRef.current = followLatest
+  }, [followLatest])
+
+  const setFollowLatestMode = (value: boolean) => {
+    followLatestRef.current = value
+    setFollowLatestState({ sourceTabId, enabled: value })
+  }
+
+  const setXScale = (min: number, max: number) => {
+    const plot = plotRef.current
+    if (!plot || !Number.isFinite(min) || !Number.isFinite(max) || max <= min) return
+    adjustingScaleRef.current = true
+    plot.setScale('x', { min, max })
+    adjustingScaleRef.current = false
+  }
 
   // A channel's colour: an explicit override, else its slot in the palette.
   const colorFor = (ch: string, i: number): string =>
@@ -411,6 +437,13 @@ export function PlotDock() {
       cursor: { drag: { x: true, y: false } },
       legend: { show: true },
       hooks: {
+        setScale: [
+          (_u, key) => {
+            if (key === 'x' && chartReadyRef.current && !adjustingScaleRef.current) {
+              setFollowLatestMode(false)
+            }
+          },
+        ],
         draw: [
           (u) => {
             if (fftModeRef.current || xyModeRef.current) return
@@ -457,6 +490,7 @@ export function PlotDock() {
 
     const plot = new uPlot(opts, buildAlignedData(), el)
     plotRef.current = plot
+    chartReadyRef.current = true
 
     // Click-to-place a measurement marker (only while measure mode is on).
     // uPlot tracks the nearest data index under the cursor as `cursor.idx`;
@@ -471,9 +505,43 @@ export function PlotDock() {
         return { a: idx, b: null }
       })
     }
+    const handleWheelZoom = (event: WheelEvent) => {
+      const scale = plot.scales.x
+      const values = plot.data[0]
+      if (
+        !values ||
+        values.length < 2 ||
+        typeof scale.min !== 'number' ||
+        typeof scale.max !== 'number' ||
+        scale.max <= scale.min
+      )
+        return
+      event.preventDefault()
+
+      const rect = plot.over.getBoundingClientRect()
+      const xInPlot = event.clientX - rect.left - plot.bbox.left
+      const ratio = Math.max(0, Math.min(1, xInPlot / plot.bbox.width))
+      const minValue = Math.min(values[0], values[values.length - 1])
+      const maxValue = Math.max(values[0], values[values.length - 1])
+      const maxSpan = Math.max(maxValue - minValue, 0.001)
+      const currentSpan = scale.max - scale.min
+      const nextSpan = Math.min(
+        maxSpan,
+        Math.max(maxSpan / 100_000, currentSpan * (event.deltaY < 0 ? 0.8 : 1.25)),
+      )
+      const anchor = scale.min + ratio * currentSpan
+      const nextMin = Math.max(minValue, Math.min(maxValue - nextSpan, anchor - ratio * nextSpan))
+
+      setFollowLatestMode(false)
+      setXScale(nextMin, nextMin + nextSpan)
+    }
     plot.over.addEventListener('click', handleMeasureClick)
+    plot.over.addEventListener('wheel', handleWheelZoom, { passive: false })
 
     return () => {
+      chartReadyRef.current = false
+      plot.over.removeEventListener('click', handleMeasureClick)
+      plot.over.removeEventListener('wheel', handleWheelZoom)
       plot.destroy()
       plotRef.current = null
     }
@@ -488,9 +556,19 @@ export function PlotDock() {
   useEffect(() => {
     const plot = plotRef.current
     if (!plot) return
-    plot.setData(buildAlignedData())
+    plot.setData(buildAlignedData(), false)
+    if (followLatestRef.current && !fftMode && !xyMode) {
+      if (timestamps.length === 0) {
+        setXScale(0, 1)
+      } else {
+        const firstAtMs = timestamps[0]
+        const lastAtMs = timestamps[timestamps.length - 1]
+        const max = Math.max((lastAtMs - firstAtMs) / 1000, 1)
+        setXScale(Math.max(0, max - LIVE_WINDOW_SECONDS), max)
+      }
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [timestamps, displayData, displayOrder, fftMode, spectra])
+  }, [timestamps, displayData, displayOrder, fftMode, spectra, xyMode])
 
   useEffect(() => {
     const plot = plotRef.current
@@ -518,20 +596,47 @@ export function PlotDock() {
     return () => observer.disconnect()
   }, [])
 
-  const resetZoom = () => {
+  const fitData = () => {
     const plot = plotRef.current
     if (!plot) return
-    if (fftMode) {
-      // The x axis is frequency here — the timestamps-based reset below
-      // would set a nonsense range.
-      const maxHz = spectra ? spectra.frequencies[spectra.frequencies.length - 1] : 1
-      plot.setScale('x', { min: 0, max: Math.max(maxHz, 1) })
-      return
-    }
-    if (timestamps.length === 0) return
+    const values = plot.data[0]
+    if (!values || values.length === 0) return
+    setFollowLatestMode(false)
+    setXScale(values[0], Math.max(values[values.length - 1], values[0] + 1))
+  }
+
+  const zoomBy = (factor: number) => {
+    const plot = plotRef.current
+    const scale = plot?.scales.x
+    if (!plot || !scale || typeof scale.min !== 'number' || typeof scale.max !== 'number') return
+    const values = plot.data[0]
+    if (!values || values.length < 2) return
+    const minValue = Math.min(values[0], values[values.length - 1])
+    const maxValue = Math.max(values[0], values[values.length - 1])
+    const maxSpan = Math.max(maxValue - minValue, 0.001)
+    const nextSpan = Math.min(
+      maxSpan,
+      Math.max(maxSpan / 100_000, (scale.max - scale.min) * factor),
+    )
+    const center = (scale.min + scale.max) / 2
+    const nextMin = Math.max(minValue, Math.min(maxValue - nextSpan, center - nextSpan / 2))
+    setFollowLatestMode(false)
+    setXScale(nextMin, nextMin + nextSpan)
+  }
+
+  const resumeLive = () => {
+    setFollowLatestMode(true)
+    if (timestamps.length === 0 || fftMode || xyMode) return
     const firstAtMs = timestamps[0]
     const lastAtMs = timestamps[timestamps.length - 1]
-    plot.setScale('x', { min: 0, max: Math.max((lastAtMs - firstAtMs) / 1000, 1) })
+    const max = Math.max((lastAtMs - firstAtMs) / 1000, 1)
+    setXScale(Math.max(0, max - LIVE_WINDOW_SECONDS), max)
+  }
+
+  const clearChart = () => {
+    reset()
+    setMarkers({ a: null, b: null })
+    resumeLive()
   }
 
   const togglePanel = (panel: 'extractors' | 'math' | 'thresholds' | 'mqttFields') =>
@@ -549,7 +654,7 @@ export function PlotDock() {
     const lines = [`epoch_ms,time_s,${displayOrder.join(',')}`]
     for (let i = 0; i < timestamps.length; i++) {
       const cells = [
-        String(timestamps[i]),
+        String(Math.round(performance.timeOrigin + timestamps[i])),
         ((timestamps[i] - firstAtMs) / 1000).toFixed(3),
         ...displayOrder.map((ch) => {
           const v = displayData[ch]?.[i]
@@ -694,12 +799,52 @@ export function PlotDock() {
         >
           {frozen ? t('plot.resume') : t('plot.freeze')}
         </button>
-        <button type="button" onClick={resetZoom} disabled={!sourceTabId}>
-          {t('plot.resetZoom')}
-        </button>
-        <button type="button" onClick={reset} disabled={!sourceTabId}>
-          {t('monitor.clear')}
-        </button>
+        <div className="plot-zoom-controls" role="group" aria-label={t('plot.zoomControls')}>
+          <button
+            type="button"
+            aria-label={t('plot.zoomOut')}
+            title={t('plot.zoomOutTitle')}
+            onClick={() => zoomBy(1.25)}
+            disabled={timestamps.length < 2}
+          >
+            −
+          </button>
+          <button
+            type="button"
+            aria-label={t('plot.zoomIn')}
+            title={t('plot.zoomInTitle')}
+            onClick={() => zoomBy(0.8)}
+            disabled={timestamps.length < 2}
+          >
+            +
+          </button>
+          <button
+            type="button"
+            className={followLatest && !fftMode && !xyMode ? 'on' : ''}
+            title={t('plot.followLatestTitle')}
+            onClick={resumeLive}
+            disabled={!sourceTabId || fftMode || xyMode}
+          >
+            {t('plot.live')}
+          </button>
+          <button
+            type="button"
+            title={t('plot.fitDataTitle')}
+            onClick={fitData}
+            disabled={timestamps.length === 0 && !spectra && !xyMode}
+          >
+            {t('plot.fitData')}
+          </button>
+          <button
+            type="button"
+            className="plot-clear-button"
+            title={t('plot.clearChartTitle')}
+            onClick={clearChart}
+            disabled={timestamps.length === 0}
+          >
+            <TrashIcon /> {t('plot.clearChart')}
+          </button>
+        </div>
         <button
           type="button"
           className={openPanel === 'extractors' || extractors.length > 0 ? 'on' : ''}
@@ -1074,7 +1219,18 @@ export function PlotDock() {
         </div>
       )}
 
-      <div className="plot-canvas" ref={containerRef} />
+      <div className="plot-canvas" ref={containerRef}>
+        {(timestamps.length === 0 || (fftMode && timestamps.length < FFT_MIN_SAMPLES)) && (
+          <div className="plot-empty-state">
+            {timestamps.length > 0
+              ? t('plot.fftNeedsSamples', { count: FFT_MIN_SAMPLES })
+              : sourceTabId
+                ? t('plot.waitingForData')
+                : t('plot.selectSourceHint')}
+            {timestamps.length === 0 && sourceTabId && <code>temp:24.5, humidity:51.2</code>}
+          </div>
+        )}
+      </div>
     </div>
   )
 }

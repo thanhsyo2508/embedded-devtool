@@ -44,3 +44,9 @@ desktop.ini
 # Project-local scratch (flash dumps, captured logs, etc.)
 *.bin.dump
 /tmp/
+
+graphify-out/
+
+# Local tooling state (never part of an application build)
+.claude/worktrees/
+.codegraph/

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useTranslation } from 'react-i18next'
 import { openPath } from '@tauri-apps/plugin-opener'
@@ -12,6 +12,7 @@ import {
 import { applyCompiledFilters, compileFilters } from '../lib/filterLines'
 import { compileColorRules, matchColor } from '../lib/colorRules'
 import { renderLine } from '../lib/ansiRender'
+import { LineBuffer } from '../lib/lineBuffer'
 import { parseHex, formatHex } from '../lib/hex'
 import { DataInspector } from './DataInspector'
 import { StructuredViewModal } from './StructuredViewModal'
@@ -87,6 +88,14 @@ function selectionToHex(text: string): string {
   return formatHex(Array.from(new TextEncoder().encode(text)))
 }
 
+function cleanCopiedLogText(text: string): string {
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^\s*[«»]\s?/, '').trim())
+    .filter((line) => line.length > 0)
+    .join('\n')
+}
+
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
@@ -151,7 +160,9 @@ export function MonitorView({ tab }: { tab: TabState }) {
   const paused = tab.pausedAtSeq !== null
   const displayedLines = useMemo(
     () =>
-      tab.pausedAtSeq === null ? tab.lines : tab.lines.filter((l) => l.seq <= tab.pausedAtSeq!),
+      tab.pausedAtSeq === null
+        ? tab.lines
+        : tab.lines.filter((line) => line.seq <= tab.pausedAtSeq!),
     [tab.lines, tab.pausedAtSeq],
   )
   const pendingCount = tab.lines.length - displayedLines.length
@@ -162,10 +173,93 @@ export function MonitorView({ tab }: { tab: TabState }) {
   // ~60 times a second.
   const compiledFilters = useMemo(() => compileFilters(tab.filters), [tab.filters])
 
-  const filteredLines = useMemo(
-    () => applyCompiledFilters(displayedLines, compiledFilters),
-    [displayedLines, compiledFilters],
-  )
+  const filterCache = useRef<{
+    filters: typeof compiledFilters | null
+    lastSeq: number
+    lastLine: LogLine | null
+    lines: LineBuffer
+  }>({ filters: null, lastSeq: -1, lastLine: null, lines: LineBuffer.empty() })
+  const filteredLines = useMemo<LineBuffer | LogLine[]>(() => {
+    if (compiledFilters.includes.length === 0 && compiledFilters.excludes.length === 0) {
+      return displayedLines
+    }
+
+    const cache = filterCache.current
+    const first = displayedLines.at(0)
+    const last = displayedLines.at(-1)
+
+    if (!first || !last) {
+      cache.filters = compiledFilters
+      cache.lastSeq = -1
+      cache.lastLine = null
+      cache.lines = LineBuffer.empty()
+      return cache.lines
+    }
+
+    if (cache.filters !== compiledFilters || cache.lastSeq < 0 || last.seq < cache.lastSeq) {
+      const filtered = LineBuffer.from(
+        applyCompiledFilters(displayedLines.toArray(), compiledFilters),
+      )
+      cache.filters = compiledFilters
+      cache.lastSeq = last.seq
+      cache.lastLine = last
+      cache.lines = filtered
+      return filtered
+    }
+
+    let appendFrom = 0
+    let retained = cache.lines
+    let retainedLow = 0
+    let retainedHigh = retained.length
+    while (retainedLow < retainedHigh) {
+      const mid = (retainedLow + retainedHigh) >>> 1
+      if (retained.at(mid)!.seq < first.seq) retainedLow = mid + 1
+      else retainedHigh = mid
+    }
+    if (retainedLow > 0) retained = LineBuffer.from(retained.slice(retainedLow))
+
+    if (first.seq > cache.lastSeq) {
+      // The old tail fell out of the bounded source buffer. Keep overlapping
+      // cached matches and filter only lines newer than the old tail.
+      let low = 0
+      let high = displayedLines.length
+      while (low < high) {
+        const mid = (low + high) >>> 1
+        if (displayedLines.at(mid)!.seq <= cache.lastSeq) low = mid + 1
+        else high = mid
+      }
+      appendFrom = low
+    } else {
+      let low = 0
+      let high = displayedLines.length
+      while (low < high) {
+        const mid = (low + high) >>> 1
+        if (displayedLines.at(mid)!.seq < cache.lastSeq) low = mid + 1
+        else high = mid
+      }
+
+      if (
+        displayedLines.at(low)?.seq === cache.lastSeq &&
+        displayedLines.at(low) === cache.lastLine
+      ) {
+        appendFrom = low + 1
+        let kept = 0
+        while (kept < retained.length && retained.at(kept)!.seq <= cache.lastSeq) kept++
+        if (kept < retained.length) retained = LineBuffer.from(retained.slice(0, kept))
+      } else {
+        // The previous tail vanished without front trimming (e.g. Clear).
+        retained = LineBuffer.empty()
+      }
+    }
+
+    const added = applyCompiledFilters(displayedLines.slice(appendFrom), compiledFilters)
+    const filtered = retained.append(added, displayedLines.length)
+    cache.filters = compiledFilters
+    cache.lastSeq = last.seq
+    cache.lastLine = last
+    cache.lines = filtered
+    return filtered
+  }, [displayedLines, compiledFilters])
 
   const includeHighlights = compiledFilters.includes
 
@@ -175,16 +269,88 @@ export function MonitorView({ tab }: { tab: TabState }) {
   // a `count`. Everything downstream indexes into THIS list, so the search
   // and bookmark match indices stay aligned with what's on screen. The first
   // line of a run is the representative (its seq drives bookmarking).
+  const collapseCache = useRef<{
+    filters: typeof compiledFilters | null
+    firstSeq: number
+    lastSeq: number
+    lastLine: LogLine | null
+    items: { line: LogLine; count: number }[]
+  }>({ filters: null, firstSeq: -1, lastSeq: -1, lastLine: null, items: [] })
   const displayItems = useMemo(() => {
-    if (!collapseRepeats) return filteredLines.map((line) => ({ line, count: 1 }))
-    const out: { line: LogLine; count: number }[] = []
-    for (const line of filteredLines) {
-      const last = out[out.length - 1]
-      if (last && last.line.text === line.text) last.count++
-      else out.push({ line, count: 1 })
+    if (!collapseRepeats) return filteredLines
+    const source =
+      filteredLines instanceof LineBuffer ? filteredLines : LineBuffer.from(filteredLines)
+    const first = source.at(0)
+    const last = source.at(-1)
+    const cache = collapseCache.current
+    if (!first || !last) {
+      cache.filters = compiledFilters
+      cache.firstSeq = -1
+      cache.lastSeq = -1
+      cache.lastLine = null
+      cache.items = []
+      return cache.items
     }
-    return out
-  }, [filteredLines, collapseRepeats])
+
+    const cachedTailIndex =
+      cache.lastSeq >= 0 ? source.findIndexAtOrAfterSequence(cache.lastSeq) : -1
+    const sameTail =
+      cachedTailIndex >= 0 &&
+      source.at(cachedTailIndex)?.seq === cache.lastSeq &&
+      source.at(cachedTailIndex) === cache.lastLine
+    const reset =
+      cache.filters !== compiledFilters ||
+      cache.lastSeq < 0 ||
+      cache.lastSeq < first.seq ||
+      last.seq < cache.lastSeq ||
+      (cachedTailIndex >= 0 && !sameTail && source.at(cachedTailIndex)?.seq === cache.lastSeq)
+
+    let items: { line: LogLine; count: number }[]
+    if (reset) {
+      items = []
+      source.forEachFrom(0, (line) => {
+        const tail = items[items.length - 1]
+        if (tail && tail.line.text === line.text) tail.count++
+        else items.push({ line, count: 1 })
+      })
+    } else {
+      items = cache.items.filter((item) => item.line.seq >= first.seq)
+      if (cache.firstSeq < first.seq) {
+        const count = source.countPrefixWhile((line) => line.text === first.text)
+        while (items[0]?.line.text === first.text) items.shift()
+        items.unshift({ line: first, count: Math.max(1, count) })
+      }
+      const appendFrom = source.findIndexAtOrAfterSequence(cache.lastSeq + 1)
+      if (appendFrom >= 0) {
+        source.forEachFrom(appendFrom, (line) => {
+          const tail = items[items.length - 1]
+          if (tail && tail.line.text === line.text) tail.count++
+          else items.push({ line, count: 1 })
+        })
+      }
+    }
+
+    cache.filters = compiledFilters
+    cache.firstSeq = first.seq
+    cache.lastSeq = last.seq
+    cache.lastLine = last
+    cache.items = items
+    return items
+  }, [filteredLines, collapseRepeats, compiledFilters])
+  const lineAt = useCallback(
+    (index: number): LogLine =>
+      collapseRepeats
+        ? (displayItems as { line: LogLine; count: number }[])[index].line
+        : displayItems instanceof LineBuffer
+          ? (displayItems.at(index) as LogLine)
+          : (displayItems as LogLine[])[index],
+    [collapseRepeats, displayItems],
+  )
+  const repeatCountAt = useCallback(
+    (index: number): number =>
+      collapseRepeats ? (displayItems as { line: LogLine; count: number }[])[index].count : 1,
+    [collapseRepeats, displayItems],
+  )
 
   // Compiled once per rule edit (like the filters above), then consulted for
   // each visible log row to tint lines matching a user colour rule.
@@ -199,14 +365,81 @@ export function MonitorView({ tab }: { tab: TabState }) {
     }
   }, [searchOpen, searchQuery])
 
-  const searchMatchIndices = useMemo(() => {
+  const searchCache = useRef<{
+    query: string
+    filters: typeof compiledFilters | null
+    collapsed: boolean
+    lastSeq: number
+    matchSeqs: number[]
+  }>({ query: '', filters: null, collapsed: false, lastSeq: -1, matchSeqs: [] })
+  const searchMatchSeqs = useMemo(() => {
     if (!searchRegex) return []
-    const indices: number[] = []
-    displayItems.forEach((d, i) => {
-      if (searchRegex.test(d.line.text)) indices.push(i)
-    })
-    return indices
-  }, [searchRegex, displayItems])
+    const cache = searchCache.current
+    const first = displayItems.length > 0 ? lineAt(0) : null
+    const last = displayItems.length > 0 ? lineAt(displayItems.length - 1) : null
+    if (!first || !last) {
+      cache.query = searchQuery
+      cache.filters = compiledFilters
+      cache.collapsed = collapseRepeats
+      cache.lastSeq = -1
+      cache.matchSeqs = []
+      return []
+    }
+
+    const reset =
+      cache.query !== searchQuery ||
+      cache.filters !== compiledFilters ||
+      cache.collapsed !== collapseRepeats ||
+      cache.lastSeq < 0 ||
+      cache.lastSeq < first.seq ||
+      last.seq < cache.lastSeq
+    const matches = reset ? [] : cache.matchSeqs.filter((seq) => seq >= first.seq)
+    let start = 0
+    if (!reset) {
+      if (displayItems instanceof LineBuffer) {
+        start = displayItems.findIndexAtOrAfterSequence(cache.lastSeq + 1)
+      } else {
+        let low = 0
+        let high = displayItems.length
+        while (low < high) {
+          const mid = (low + high) >>> 1
+          if (lineAt(mid).seq <= cache.lastSeq) low = mid + 1
+          else high = mid
+        }
+        start = low < displayItems.length ? low : -1
+      }
+    }
+    if (start >= 0) {
+      for (let index = start; index < displayItems.length; index++) {
+        const line = lineAt(index)
+        if (searchRegex.test(line.text)) matches.push(line.seq)
+      }
+    }
+    cache.query = searchQuery
+    cache.filters = compiledFilters
+    cache.collapsed = collapseRepeats
+    cache.lastSeq = last.seq
+    cache.matchSeqs = matches
+    return matches
+  }, [searchRegex, searchQuery, compiledFilters, displayItems, collapseRepeats, lineAt])
+
+  const displayIndexForSeq = useCallback(
+    (seq: number): number => {
+      if (!collapseRepeats && displayItems instanceof LineBuffer) {
+        const index = displayItems.findIndexAtOrAfterSequence(seq)
+        return index >= 0 && displayItems.at(index)?.seq === seq ? index : -1
+      }
+      let low = 0
+      let high = displayItems.length
+      while (low < high) {
+        const mid = (low + high) >>> 1
+        if (lineAt(mid).seq < seq) low = mid + 1
+        else high = mid
+      }
+      return low < displayItems.length && lineAt(low).seq === seq ? low : -1
+    },
+    [collapseRepeats, displayItems, lineAt],
+  )
 
   useEffect(() => {
     setSearchIndex(0)
@@ -214,13 +447,11 @@ export function MonitorView({ tab }: { tab: TabState }) {
 
   const bookmarkedIndices = useMemo(() => {
     if (tab.bookmarks.length === 0) return []
-    const seqSet = new Set(tab.bookmarks)
-    const indices: number[] = []
-    displayItems.forEach((d, i) => {
-      if (seqSet.has(d.line.seq)) indices.push(i)
-    })
-    return indices
-  }, [displayItems, tab.bookmarks])
+    return tab.bookmarks
+      .map(displayIndexForSeq)
+      .filter((index) => index >= 0)
+      .sort((a, b) => a - b)
+  }, [displayIndexForSeq, tab.bookmarks])
 
   const handleToggleLogging = () => {
     setLogBusy(true)
@@ -259,12 +490,19 @@ export function MonitorView({ tab }: { tab: TabState }) {
   // selection (may span several lines) and falls back to whichever
   // line's row was clicked so a plain right-click (no drag-select) still
   // has something to act on.
+  const handleLogCopy = (e: React.ClipboardEvent<HTMLDivElement>) => {
+    const selection = cleanCopiedLogText(window.getSelection()?.toString() ?? '')
+    if (!selection) return
+    e.preventDefault()
+    e.clipboardData.setData('text/plain', selection)
+  }
+
   const handleLogContextMenu = (e: React.MouseEvent) => {
     const rowEl = (e.target as HTMLElement).closest<HTMLElement>('[data-seq]')
     const seq = rowEl ? Number(rowEl.dataset.seq) : null
-    const selection = window.getSelection()?.toString().trim() ?? ''
+    const selection = cleanCopiedLogText(window.getSelection()?.toString() ?? '')
     const fallbackLine = seq !== null ? filteredLines.find((l) => l.seq === seq) : undefined
-    const text = selection.length > 0 ? selection : (fallbackLine?.text ?? '')
+    const text = selection.length > 0 ? selection : cleanCopiedLogText(fallbackLine?.text ?? '')
     if (!text) return
     e.preventDefault()
     setContextMenu({ x: e.clientX, y: e.clientY, text, seq })
@@ -344,10 +582,11 @@ export function MonitorView({ tab }: { tab: TabState }) {
   }
 
   const gotoSearchMatch = (dir: 1 | -1) => {
-    if (searchMatchIndices.length === 0) return
-    const next = (searchIndex + dir + searchMatchIndices.length) % searchMatchIndices.length
+    if (searchMatchSeqs.length === 0) return
+    const next = (searchIndex + dir + searchMatchSeqs.length) % searchMatchSeqs.length
     setSearchIndex(next)
-    virtualizer.scrollToIndex(searchMatchIndices[next], { align: 'center' })
+    const index = displayIndexForSeq(searchMatchSeqs[next])
+    if (index >= 0) virtualizer.scrollToIndex(index, { align: 'center' })
   }
 
   const handleSearchKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
@@ -394,7 +633,7 @@ export function MonitorView({ tab }: { tab: TabState }) {
   // Consumes GlobalSearchPanel's one-shot handoff (see searchHandoffStore) —
   // switching to this tab from a cross-tab search match mounts this
   // component fresh, so reading it once on mount (rather than subscribing)
-  // is enough; the jump-to-line itself waits for searchMatchIndices below
+  // is enough; the jump-to-line itself waits for searchMatchSeqs below
   // since that's only computed once searchOpen/searchQuery are set.
   useEffect(() => {
     const pending = useSearchHandoffStore.getState().pendingSearch
@@ -409,13 +648,13 @@ export function MonitorView({ tab }: { tab: TabState }) {
 
   useEffect(() => {
     if (pendingJumpSeq === null) return
-    const idx = displayItems.findIndex((d) => d.line.seq === pendingJumpSeq)
+    const idx = displayItems.findIndex((_, i) => lineAt(i).seq === pendingJumpSeq)
     if (idx === -1) return
-    const matchIdx = searchMatchIndices.indexOf(idx)
+    const matchIdx = searchMatchSeqs.indexOf(lineAt(idx).seq)
     if (matchIdx !== -1) setSearchIndex(matchIdx)
     virtualizer.scrollToIndex(idx, { align: 'center' })
     setPendingJumpSeq(null)
-  }, [pendingJumpSeq, displayItems, searchMatchIndices, virtualizer])
+  }, [pendingJumpSeq, displayItems, searchMatchSeqs, virtualizer, lineAt])
 
   return (
     <div className="monitor-view">
@@ -512,7 +751,7 @@ export function MonitorView({ tab }: { tab: TabState }) {
             {showBookmarkList && (
               <div className="bookmark-list">
                 {bookmarkedIndices.map((lineIdx, i) => {
-                  const bmLine = displayItems[lineIdx].line
+                  const bmLine = lineAt(lineIdx)
                   return (
                     <button
                       type="button"
@@ -551,13 +790,15 @@ export function MonitorView({ tab }: { tab: TabState }) {
             className="loglist"
             ref={scrollRef}
             onScroll={handleScroll}
+            onCopy={handleLogCopy}
             onContextMenu={handleLogContextMenu}
           >
             <div style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
               {virtualizer.getVirtualItems().map((item) => {
-                const { line, count } = displayItems[item.index]
+                const line = lineAt(item.index)
+                const count = repeatCountAt(item.index)
                 const isCurrentSearchMatch =
-                  searchRegex !== null && searchMatchIndices[searchIndex] === item.index
+                  searchRegex !== null && searchMatchSeqs[searchIndex] === line.seq
                 const lineColor =
                   compiledColorRules.length > 0 ? matchColor(line.text, compiledColorRules) : null
                 return (
@@ -592,7 +833,7 @@ export function MonitorView({ tab }: { tab: TabState }) {
                         {diffHex ? (
                           <HexDiff
                             bytes={line.bytes}
-                            prev={item.index > 0 ? displayItems[item.index - 1].line.bytes : null}
+                            prev={item.index > 0 ? lineAt(item.index - 1).bytes : null}
                           />
                         ) : (
                           bytesToHex(line.bytes)
@@ -627,8 +868,8 @@ export function MonitorView({ tab }: { tab: TabState }) {
                 onKeyDown={handleSearchKeyDown}
               />
               <span className="mono">
-                {searchMatchIndices.length > 0
-                  ? `${searchIndex + 1}/${searchMatchIndices.length}`
+                {searchMatchSeqs.length > 0
+                  ? `${searchIndex + 1}/${searchMatchSeqs.length}`
                   : '0/0'}
               </span>
               <button

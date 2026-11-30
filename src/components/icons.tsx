@@ -236,6 +236,15 @@ export function BookOpenIcon(props: SVGProps<SVGSVGElement>) {
   )
 }
 
+export function NotebookIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <Icon {...props}>
+      <path d="M6 4h14v16H6z" />
+      <path d="M9 4v16M3 8h3M3 12h3M3 16h3M12 9h5M12 13h5" />
+    </Icon>
+  )
+}
+
 export function GlobeIcon(props: SVGProps<SVGSVGElement>) {
   return (
     <Icon {...props}>

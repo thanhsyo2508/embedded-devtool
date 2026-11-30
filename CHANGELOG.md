@@ -4,7 +4,18 @@
      every user-facing change as it's made, so the next release's notes are
      already written. At release time, rename this heading to the version. -->
 
-## Unreleased
+## v0.1.15 — 2026-11-30
+
+- **Serial receive and send are more resilient under load.** File logging now
+  runs on a background worker instead of holding the port lock during disk
+  writes, and the monitor bounds queued RX data so a busy stream cannot grow
+  the UI queue without limit.
+- **The plotter has clearer controls for exploring data**, including zoom and
+  clearing the current chart.
+- **Quick Commands now wrap to the available width**, support Enter to send,
+  and keep card reordering separate from tab dragging.
+- **Added persistent idea notes** in a movable, resizable floating window,
+  with a compact notes list when the window is narrow.
 
 ## v0.1.14 — 2026-08-07
 
