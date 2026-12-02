@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="#101311"
+    android:paddingStart="18dp"
+    android:paddingEnd="18dp"
+    android:paddingTop="8dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="62dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="EDT"
+            android:textColor="#F4F5EF"
+            android:textSize="22sp"
+            android:textStyle="bold" />
+        <View android:layout_width="5dp" android:layout_height="5dp" android:layout_marginStart="2dp" android:background="#A7CE6B" />
+        <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="12dp" android:orientation="vertical">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="SERIAL" android:textColor="#E5E9E5" android:textSize="11sp" android:textStyle="bold" android:letterSpacing="0.14" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="USB · OTG TERMINAL" android:textColor="#828B84" android:textSize="9sp" android:fontFamily="monospace" android:letterSpacing="0.08" />
+        </LinearLayout>
+        <View android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
+        <Button android:id="@+id/scanButton" android:layout_width="48dp" android:layout_height="44dp" android:minWidth="0dp" android:minHeight="0dp" android:text="↻" android:textSize="22sp" android:backgroundTint="#1C211D" android:textColor="#E5E9E5" />
+    </LinearLayout>
+
+    <TextView android:id="@+id/statusLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="7dp" android:text="●  CHƯA KẾT NỐI" android:textColor="#828B84" android:textSize="10sp" android:fontFamily="monospace" android:letterSpacing="0.1" />
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:text="THIẾT BỊ USB" android:textColor="#828B84" android:textSize="9sp" android:fontFamily="monospace" android:letterSpacing="0.1" />
+
+    <Spinner android:id="@+id/connectionModeSpinner" android:layout_width="match_parent" android:layout_height="44dp" android:layout_marginTop="5dp" android:backgroundTint="#A7CE6B" />
+    <LinearLayout android:id="@+id/tcpConfigRow" android:layout_width="match_parent" android:layout_height="48dp" android:orientation="horizontal" android:visibility="gone">
+        <EditText android:id="@+id/tcpHostInput" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:hint="Host (emulator: 10.0.2.2)" android:singleLine="true" android:text="10.0.2.2" android:textColor="#E5E9E5" android:textColorHint="#707970" android:backgroundTint="#A7CE6B" android:inputType="textUri" />
+        <EditText android:id="@+id/tcpPortInput" android:layout_width="88dp" android:layout_height="match_parent" android:layout_marginStart="8dp" android:hint="Port" android:singleLine="true" android:text="3333" android:textColor="#E5E9E5" android:textColorHint="#707970" android:backgroundTint="#A7CE6B" android:inputType="number" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/usbConfigRow" android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginTop="7dp" android:orientation="horizontal">
+        <Spinner android:id="@+id/deviceSpinner" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:backgroundTint="#A7CE6B" />
+        <Spinner android:id="@+id/baudSpinner" android:layout_width="116dp" android:layout_height="match_parent" android:layout_marginStart="8dp" android:backgroundTint="#A7CE6B" />
+        <Spinner android:id="@+id/frameSpinner" android:layout_width="84dp" android:layout_height="match_parent" android:layout_marginStart="4dp" android:backgroundTint="#A7CE6B" />
+    </LinearLayout>
+    <Button android:id="@+id/connectButton" android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginTop="9dp" android:text="KẾT NỐI SERIAL" android:textColor="#1A2113" android:textStyle="bold" android:textSize="12sp" android:letterSpacing="0.07" android:backgroundTint="#A7CE6B" />
+    <TextView android:id="@+id/errorLabel" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="7dp" android:textColor="#F2A585" android:textSize="11sp" android:visibility="gone" />
+    <HorizontalScrollView android:layout_width="match_parent" android:layout_height="44dp" android:layout_marginTop="4dp" android:fillViewport="false" android:scrollbars="none">
+        <LinearLayout android:id="@+id/macroContainer" android:layout_width="wrap_content" android:layout_height="match_parent" android:gravity="center_vertical" android:orientation="horizontal" />
+    </HorizontalScrollView>
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginTop="15dp" android:gravity="center_vertical" android:orientation="horizontal">
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="LIVE STREAM" android:textColor="#828B84" android:textSize="9sp" android:fontFamily="monospace" android:letterSpacing="0.12" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Serial Monitor" android:textColor="#E5E9E5" android:textSize="20sp" android:textStyle="bold" />
+        </LinearLayout>
+        <Button android:id="@+id/clearButton" android:layout_width="wrap_content" android:layout_height="40dp" android:minHeight="0dp" android:text="XÓA LOG" android:textColor="#828B84" android:textSize="9sp" android:backgroundTint="#1C211D" />
+    </LinearLayout>
+    <TextView android:id="@+id/statsLabel" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingBottom="7dp" android:text="RX  0 B                                               0 DÒNG" android:textColor="#828B84" android:textSize="9sp" android:fontFamily="monospace" />
+    <ScrollView android:id="@+id/logScroll" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:minHeight="200dp" android:background="#0B0E0C" android:fillViewport="true" android:padding="11dp">
+        <TextView android:id="@+id/logText" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="⌁\n\nĐang chờ dữ liệu\nKết nối board để bắt đầu nhận luồng serial.\n\nUSB → OTG → BOARD" android:gravity="center" android:textColor="#828B84" android:textSize="11sp" android:fontFamily="monospace" android:lineSpacingExtra="4dp" />
+    </ScrollView>
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="40dp" android:gravity="center_vertical" android:orientation="horizontal">
+        <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="TRANSMIT" android:textColor="#828B84" android:textSize="9sp" android:fontFamily="monospace" android:letterSpacing="0.1" />
+        <Spinner android:id="@+id/modeSpinner" android:layout_width="95dp" android:layout_height="36dp" android:backgroundTint="#A7CE6B" />
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="50dp" android:orientation="horizontal">
+        <EditText android:id="@+id/sendInput" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:hint="Nhập lệnh gửi đến thiết bị…" android:singleLine="true" android:textColor="#E5E9E5" android:textColorHint="#707970" android:textSize="12sp" android:paddingStart="12dp" android:paddingEnd="12dp" android:backgroundTint="#A7CE6B" android:inputType="text" />
+        <Button android:id="@+id/sendButton" android:layout_width="58dp" android:layout_height="match_parent" android:layout_marginStart="8dp" android:text="GỬI" android:textColor="#1A2113" android:textStyle="bold" android:backgroundTint="#A7CE6B" />
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="40dp" android:gravity="center_vertical" android:orientation="horizontal">
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="LINE ENDING" android:textColor="#828B84" android:textSize="9sp" android:fontFamily="monospace" />
+        <Spinner android:id="@+id/endingSpinner" android:layout_width="100dp" android:layout_height="36dp" android:layout_marginStart="8dp" android:backgroundTint="#A7CE6B" />
+        <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="right" android:text="USB SERIAL BRIDGE" android:textColor="#626B63" android:textSize="8sp" android:fontFamily="monospace" />
+    </LinearLayout>
+</LinearLayout>
