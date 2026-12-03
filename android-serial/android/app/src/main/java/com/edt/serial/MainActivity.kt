@@ -89,6 +89,14 @@ class MainActivity : ComponentActivity() {
     private lateinit var statsLabel: TextView
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val sessionTicker = object : Runnable {
+        override fun run() {
+            if (serialPort != null || tcpConnected) {
+                updateScreenState()
+                mainHandler.postDelayed(this, 1_000L)
+            }
+        }
+    }
     private lateinit var serialViewModel: SerialViewModel
     private val drivers = mutableListOf<UsbSerialDriver>()
     private val logRows = SerialLogBuffer<String>(MAX_LOG_ROWS)
@@ -98,6 +106,14 @@ class MainActivity : ComponentActivity() {
     private var pendingBaud = 115200
     private var serialPort: UsbSerialPort? = null
     private var tcpConnected = false
+    private var rtsEnabled = false
+    private var dtrEnabled = false
+    private var autoReconnectEnabled = false
+    private var sessionStartedAtMs = 0L
+    private var errorCount = 0L
+    private var reconnectJob: Job? = null
+    private var reconnectAttempt = 0
+    private var usbReconnectPending = false
     private var usbConnection: UsbDeviceConnection? = null
     private var connectedDeviceName: String? = null
     private var receiveBytes = 0L
@@ -156,7 +172,17 @@ class MainActivity : ComponentActivity() {
                         openDriver(driver, pendingBaud)
                     } else if (driver != null) showError("Android chưa cấp quyền truy cập USB cho thiết bị.")
                 }
-                UsbManager.ACTION_USB_DEVICE_ATTACHED -> refreshDevices()
+                UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
+                    refreshDevices()
+                    if (usbReconnectPending && autoReconnectEnabled && connectionModeSpinner.selectedItemPosition == 0) {
+                        usbReconnectPending = false
+                        lifecycleScope.launch {
+                            delay(500)
+                            refreshDevices()
+                            if (!isFinishing && serialPort == null && drivers.isNotEmpty()) toggleConnection()
+                        }
+                    }
+                }
                 UsbManager.ACTION_USB_DEVICE_DETACHED -> {
                     val device = if (Build.VERSION.SDK_INT >= 33) {
                         intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
@@ -164,7 +190,10 @@ class MainActivity : ComponentActivity() {
                         @Suppress("DEPRECATION")
                         intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
                     }
-                    if (device?.deviceName == connectedDeviceName) disconnect("Thiết bị USB đã bị rút")
+                    if (device?.deviceName == connectedDeviceName) {
+                        usbReconnectPending = autoReconnectEnabled
+                        disconnect("Thiết bị USB đã bị rút")
+                    }
                     refreshDevices()
                 }
             }
@@ -177,6 +206,14 @@ class MainActivity : ComponentActivity() {
         window.navigationBarColor = Color.rgb(16, 19, 17)
         usbManager = getSystemService(Context.USB_SERVICE) as UsbManager
         serialViewModel = ViewModelProvider(this).get(SerialViewModel::class.java)
+        serialViewModel.onUnexpectedDisconnect = { error ->
+            if (autoReconnectEnabled && connectionModeSpinnerIsTcp()) runOnUiThread {
+                tcpConnected = false
+                appendLog("TCP bridge bị ngắt${error?.message?.let { " · $it" }.orEmpty()}", "SYS")
+                updateScreenState()
+                scheduleTcpReconnect()
+            }
+        }
         legacyRoot = layoutInflater.inflate(R.layout.activity_main, null, false)
         val composeView = ComposeView(this).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
@@ -205,6 +242,30 @@ class MainActivity : ComponentActivity() {
                         onDirectionFilter = { directionFilter = it; updateScreenState() },
                         onFollowLogs = { followLogs = it; updateScreenState() },
                         onMonitorPause = { paused -> monitorPaused = paused; updateScreenState() },
+                        onAutoReconnect = { enabled ->
+                            autoReconnectEnabled = enabled
+                            getSharedPreferences("serial_settings", MODE_PRIVATE).edit().putBoolean("auto_reconnect", enabled).apply()
+                            if (enabled && !tcpConnected && connectionModeSpinnerIsTcp()) scheduleTcpReconnect()
+                            if (!enabled) { reconnectJob?.cancel(); reconnectJob = null; usbReconnectPending = false }
+                            updateScreenState()
+                        },
+                        onRts = { enabled ->
+                            serialViewModel.setRts(enabled) { result ->
+                                result.onSuccess { rtsEnabled = enabled; updateScreenState() }
+                                    .onFailure { showError("Không thể đổi RTS: ${it.message}") }
+                            }
+                        },
+                        onDtr = { enabled ->
+                            serialViewModel.setDtr(enabled) { result ->
+                                result.onSuccess { dtrEnabled = enabled; updateScreenState() }
+                                    .onFailure { showError("Không thể đổi DTR: ${it.message}") }
+                            }
+                        },
+                        onBreak = {
+                            serialViewModel.pulseBreak { result ->
+                                result.onFailure { showError("Không thể gửi BREAK: ${it.message}") }
+                            }
+                        },
                         onMacroSend = { command, delayMs -> runMacroSequence(command, delayMs) },
                         onMacroSave = { index, name, command, delayMs -> saveMacro(index, name, command, delayMs) },
                         onMacroParametersSave = { index, values -> saveMacroParameters(index, values) },
@@ -222,7 +283,7 @@ class MainActivity : ComponentActivity() {
                             getSharedPreferences("serial_settings", MODE_PRIVATE).edit().putBoolean("quick_commands_visible", visible).apply()
                             updateScreenState()
                         },
-                        onPlotter = { plotterEnabled = it; updateScreenState() },
+                        onPlotter = { plotterEnabled = it; saveCurrentProfileConfig(); updateScreenState() },
                     ))
                 }
             }
@@ -237,6 +298,7 @@ class MainActivity : ComponentActivity() {
         updateTransportModeUi()
         macroContainer = legacyRoot.findViewById(R.id.macroContainer)
         loadMacros()
+        autoReconnectEnabled = getSharedPreferences("serial_settings", MODE_PRIVATE).getBoolean("auto_reconnect", false)
         loadCommandHistory()
         applyProfileConfig(selectedMacroProfile)
         renderMacros()
@@ -327,6 +389,8 @@ class MainActivity : ComponentActivity() {
         if (!::deviceSpinner.isInitialized) return
         screenState = screenState.copy(
             connected = serialPort != null || tcpConnected,
+            rtsEnabled = rtsEnabled,
+            dtrEnabled = dtrEnabled,
             mode = if (connectionModeSpinner.selectedItemPosition == 0) "USB OTG" else "TCP Bridge",
             status = statusLabel.text.toString().replace("●", "").trim(),
             devices = deviceSpinner.adapter?.let { adapter -> (0 until adapter.count).map { adapter.getItem(it).toString() } }
@@ -343,6 +407,9 @@ class MainActivity : ComponentActivity() {
             rxBytes = receiveBytes,
             txBytes = transmitBytes,
             rowCount = lineCount,
+            sessionUptime = if (sessionStartedAtMs == 0L) "00:00" else formatSessionDuration(System.currentTimeMillis() - sessionStartedAtMs),
+            errorCount = errorCount,
+            autoReconnect = autoReconnectEnabled,
             filter = filterTerm,
             directionFilter = directionFilter,
             followLogs = followLogs,
@@ -452,6 +519,23 @@ class MainActivity : ComponentActivity() {
         openDriver(driver, baud)
     }
 
+    private fun connectionModeSpinnerIsTcp(): Boolean =
+        ::connectionModeSpinner.isInitialized && connectionModeSpinner.selectedItemPosition == 1
+
+    private fun scheduleTcpReconnect() {
+        if (!autoReconnectEnabled || !connectionModeSpinnerIsTcp() || reconnectJob?.isActive == true) return
+        val waitMs = (1_000L shl reconnectAttempt.coerceIn(0, 5)).coerceAtMost(30_000L)
+        reconnectAttempt = (reconnectAttempt + 1).coerceAtMost(5)
+        reconnectJob = lifecycleScope.launch {
+            statusLabel.text = "●  TỰ KẾT NỐI LẠI SAU ${waitMs / 1000}s"
+            updateScreenState()
+            delay(waitMs)
+            val shouldRetry = autoReconnectEnabled && connectionModeSpinnerIsTcp() && !tcpConnected && !isFinishing
+            reconnectJob = null
+            if (shouldRetry) connectTcpBridge()
+        }
+    }
+
     private fun connectTcpBridge() {
         val host = tcpHostInput.text.toString().trim()
         val port = tcpPortInput.text.toString().toIntOrNull()
@@ -463,6 +547,11 @@ class MainActivity : ComponentActivity() {
         serialViewModel.connectTcp(host, port) { result ->
             result.onSuccess {
                 tcpConnected = true
+                reconnectAttempt = 0
+                sessionStartedAtMs = System.currentTimeMillis()
+                errorCount = 0
+                mainHandler.removeCallbacks(sessionTicker)
+                mainHandler.postDelayed(sessionTicker, 1_000L)
                 connectButton.text = "NGẮT KẾT NỐI"
                 connectButton.setBackgroundColor(Color.rgb(75, 53, 40))
                 connectButton.setTextColor(Color.rgb(244, 183, 140))
@@ -475,10 +564,15 @@ class MainActivity : ComponentActivity() {
                 lineCount = 0
                 appendLog("Đã kết nối TCP bridge · $host:$port", "SYS")
                 updateScreenState()
-            }.onFailure {
-                showError("Không kết nối được TCP bridge: ${it.message ?: "kiểm tra địa chỉ và bridge"}")
+            }.onFailure { error ->
+                if (autoReconnectEnabled) {
+                    errorCount++
+                    errorLabel.visibility = View.GONE
+                    appendLog("Kết nối TCP thất bại · ${error.message ?: "kiểm tra bridge"}", "SYS")
+                } else showError("Không kết nối được TCP bridge: ${error.message ?: "kiểm tra địa chỉ và bridge"}")
                 statusLabel.text = "●  TCP CHƯA KẾT NỐI"
                 updateScreenState()
+                scheduleTcpReconnect()
             }
         }
     }
@@ -506,6 +600,10 @@ class MainActivity : ComponentActivity() {
             val stopBits = frame.last().digitToInt()
             serialViewModel.connect(port, SerialConfig(baudRate = baud, dataBits = dataBits, stopBits = stopBits, parity = parity)) { result ->
                 result.onSuccess {
+                    sessionStartedAtMs = System.currentTimeMillis()
+                    errorCount = 0
+                    mainHandler.removeCallbacks(sessionTicker)
+                    mainHandler.postDelayed(sessionTicker, 1_000L)
                     connectButton.text = "NGẮT KẾT NỐI"
                     connectButton.setBackgroundColor(Color.rgb(75, 53, 40))
                     connectButton.setTextColor(Color.rgb(244, 183, 140))
@@ -588,7 +686,7 @@ class MainActivity : ComponentActivity() {
 
     private fun transmit(input: String) {
         val packet = preparePacket(input) ?: return
-        appendLog(SerialDataFormatter.format(packet, if (modeSpinner.selectedItemPosition == 1) DisplayMode.HEX else DisplayMode.TEXT), "TX")
+        appendLog(SerialDataFormatter.format(packet, if (modeSpinner.selectedItemPosition == 1) DisplayMode.HEX else DisplayMode.TEXT), "TX", input)
         errorLabel.visibility = View.GONE
         serialViewModel.send(packet) { result ->
             result.onSuccess { transmitBytes += packet.size; recordCommandHistory(input, true); updateScreenState() }
@@ -614,7 +712,7 @@ class MainActivity : ComponentActivity() {
 
     private suspend fun transmitAndWait(input: String): Boolean {
         val packet = preparePacket(input) ?: return false
-        appendLog(SerialDataFormatter.format(packet, if (modeSpinner.selectedItemPosition == 1) DisplayMode.HEX else DisplayMode.TEXT), "TX")
+        appendLog(SerialDataFormatter.format(packet, if (modeSpinner.selectedItemPosition == 1) DisplayMode.HEX else DisplayMode.TEXT), "TX", input)
         errorLabel.visibility = View.GONE
         val result = serialViewModel.sendAwait(packet)
         result.onSuccess {
@@ -725,6 +823,8 @@ class MainActivity : ComponentActivity() {
                 .put("port", tcpPortInput.text.toString())
                 .put("ending", endingSpinner.selectedItemPosition)
                 .put("hex", modeSpinner.selectedItemPosition)
+                .put("lineBreakMs", lineBreakDelayMs)
+                .put("plotter", plotterEnabled)
                 .put("usbDevice", deviceSpinner.selectedItem?.toString().orEmpty())
             configs.put(selectedMacroProfile, config)
             preferences.edit().putString("profile_configs", configs.toString()).apply()
@@ -742,6 +842,8 @@ class MainActivity : ComponentActivity() {
             tcpPortInput.setText(config.optString("port", tcpPortInput.text.toString()))
             endingSpinner.setSelection(config.optInt("ending", endingSpinner.selectedItemPosition).coerceIn(0, endingSpinner.adapter.count - 1))
             modeSpinner.setSelection(config.optInt("hex", modeSpinner.selectedItemPosition).coerceIn(0, 1))
+            lineBreakDelayMs = config.optLong("lineBreakMs", lineBreakDelayMs).coerceIn(0L, 60_000L)
+            plotterEnabled = config.optBoolean("plotter", plotterEnabled)
             updateTransportModeUi()
             saveCurrentProfileConfig()
         }
@@ -975,9 +1077,9 @@ class MainActivity : ComponentActivity() {
 
     private fun decode(bytes: ByteArray): String = String(bytes, Charsets.UTF_8).replace("\u0000", "\uFFFD")
 
-    private fun appendLog(message: String, direction: String) {
+    private fun appendLog(message: String, direction: String, resendCommand: String? = null) {
         val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
-        screenLogs.addLast(SerialLogLine(time, direction, message))
+        screenLogs.addLast(SerialLogLine(time, direction, message, resendCommand = resendCommand))
         while (screenLogs.size > MAX_LOG_ROWS) screenLogs.removeFirst()
         val color = when (direction) { "RX" -> "#A7CE6B"; "TX" -> "#F1A76C"; else -> "#859185" }
         logRows.add("<font color='#59635B'>$time</font>  <font color='$color'>$direction</font>  ${escapeHtml(message)}")
@@ -1019,13 +1121,26 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showError(message: String) {
+        errorCount++
         errorLabel.text = message
         errorLabel.visibility = View.VISIBLE
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
         updateScreenState()
     }
 
+    private fun formatSessionDuration(durationMs: Long): String {
+        val totalSeconds = (durationMs / 1000L).coerceAtLeast(0L)
+        val hours = totalSeconds / 3600L
+        val minutes = (totalSeconds % 3600L) / 60L
+        val seconds = totalSeconds % 60L
+        return if (hours > 0L) "%d:%02d:%02d".format(hours, minutes, seconds) else "%02d:%02d".format(minutes, seconds)
+    }
+
     private fun disconnect(message: String? = null) {
+        mainHandler.removeCallbacks(sessionTicker)
+        reconnectJob?.cancel()
+        reconnectJob = null
+        reconnectAttempt = 0
         stopPeriodicSend()
         macroJob?.cancel()
         macroJob = null
@@ -1038,6 +1153,9 @@ class MainActivity : ComponentActivity() {
             appendLog(decode(partial).trimEnd('\r'), "RX")
         }
         closePort()
+        rtsEnabled = false
+        dtrEnabled = false
+        sessionStartedAtMs = 0L
         connectButton.text = "KẾT NỐI SERIAL"
         connectButton.setBackgroundColor(Color.rgb(167, 206, 107))
         connectButton.setTextColor(Color.rgb(26, 33, 19))

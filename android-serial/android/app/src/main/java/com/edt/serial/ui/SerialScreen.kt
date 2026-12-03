@@ -69,6 +69,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -77,6 +78,8 @@ import kotlinx.coroutines.flow.first
 
 data class SerialScreenState(
     val connected: Boolean = false,
+    val rtsEnabled: Boolean = false,
+    val dtrEnabled: Boolean = false,
     val mode: String = "USB OTG",
     val status: String = "Chưa kết nối",
     val devices: List<String> = listOf("Chưa tìm thấy thiết bị USB serial"),
@@ -92,6 +95,9 @@ data class SerialScreenState(
     val rxBytes: Long = 0,
     val txBytes: Long = 0,
     val rowCount: Int = 0,
+    val sessionUptime: String = "00:00",
+    val errorCount: Long = 0,
+    val autoReconnect: Boolean = false,
     val filter: String = "",
     val directionFilter: String = "ALL",
     val followLogs: Boolean = true,
@@ -109,7 +115,7 @@ data class SerialScreenState(
     val error: String? = null,
 )
 
-data class SerialLogLine(val time: String, val direction: String, val message: String, val id: Long = System.nanoTime())
+data class SerialLogLine(val time: String, val direction: String, val message: String, val id: Long = System.nanoTime(), val resendCommand: String? = null)
 data class SerialMacroUi(
     val name: String,
     val command: String,
@@ -141,6 +147,10 @@ data class SerialScreenActions(
     val onDirectionFilter: (String) -> Unit,
     val onFollowLogs: (Boolean) -> Unit,
     val onMonitorPause: (Boolean) -> Unit,
+    val onAutoReconnect: (Boolean) -> Unit,
+    val onRts: (Boolean) -> Unit,
+    val onDtr: (Boolean) -> Unit,
+    val onBreak: () -> Unit,
     val onMacroSend: (String, Long) -> Unit,
     val onMacroParametersSave: (Int, Map<String, String>) -> Unit,
     val onMacroSave: (Int?, String, String, Long) -> Unit,
@@ -307,11 +317,15 @@ fun SerialScreen(state: SerialScreenState, actions: SerialScreenActions, modifie
     var endingExpanded by remember { mutableStateOf(false) }
     var periodicDialog by remember { mutableStateOf(false) }
     var historyDialog by remember { mutableStateOf(false) }
+    var statisticsDialog by remember { mutableStateOf(false) }
     var periodicCommandDraft by remember { mutableStateOf("") }
     var periodicIntervalDraft by remember { mutableStateOf("1000") }
     var periodicCountDraft by remember { mutableStateOf("10") }
     var periodicContinuous by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
+    LaunchedEffect(state.connected) {
+        if (state.connected) selectedPage = SerialPage.Monitor
+    }
     val addMacro = {
         macroEditIndex = null
         macroNameDraft = ""
@@ -384,8 +398,9 @@ fun SerialScreen(state: SerialScreenState, actions: SerialScreenActions, modifie
                     }
                     when (selectedPage) {
                         SerialPage.Monitor -> Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            MonitorHeader(state, actions, onClear = { clearDialog = true }, onFilter = { filterDraft = state.filter; filterDialog = true }, onExport = { exportDialog = true }, modifier = Modifier.padding(horizontal = 16.dp))
+                            MonitorHeader(state, actions, onClear = { clearDialog = true }, onFilter = { filterDraft = state.filter; filterDialog = true }, onExport = { exportDialog = true }, onStatistics = { statisticsDialog = true }, modifier = Modifier.padding(horizontal = 16.dp))
                             MonitorControls(state, actions, onToggleQuickCommands = { actions.onQuickCommandsVisible(!state.quickCommandsVisible) }, modifier = Modifier.padding(horizontal = 16.dp))
+                            ControlLineBar(state, actions, Modifier.padding(horizontal = 12.dp))
                             if (state.quickCommandsVisible) {
                                 MonitorMacroBar(
                                     state,
@@ -404,7 +419,7 @@ fun SerialScreen(state: SerialScreenState, actions: SerialScreenActions, modifie
                                 )
                             }
                             if (state.plotter) PlotPanel(state.plotValues, Modifier.weight(1f).fillMaxWidth())
-                            else LogPanel(state, visibleLogs, listState, Modifier.weight(1f).fillMaxWidth(), state.filter, onOpenConnection = { selectedPage = SerialPage.Connection }, onJumpToEnd = { actions.onFollowLogs(true) })
+                            else LogPanel(state, visibleLogs, listState, Modifier.weight(1f).fillMaxWidth(), state.filter, onOpenConnection = { selectedPage = SerialPage.Connection }, onJumpToEnd = { actions.onFollowLogs(true) }, onResend = actions.onHistorySend)
                         }
                         SerialPage.Connection -> ConnectionPage(state, actions, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp))
                         SerialPage.Commands -> CommandsPage(
@@ -540,6 +555,15 @@ fun SerialScreen(state: SerialScreenState, actions: SerialScreenActions, modifie
             }
         }
     }
+    if (statisticsDialog) AppModal("Thống kê phiên", "Số liệu của kết nối hiện tại.", onDismiss = { statisticsDialog = false }, actions = {
+        ModalAction("Đóng", primary = true) { statisticsDialog = false }
+    }) {
+        StatsRow("Thời gian kết nối", state.sessionUptime)
+        StatsRow("Đã nhận", "${state.rxBytes} B")
+        StatsRow("Đã gửi", "${state.txBytes} B")
+        StatsRow("Dòng log", state.rowCount.toString())
+        StatsRow("Lỗi gửi/kết nối", state.errorCount.toString())
+    }
 }
 
 @Composable
@@ -548,6 +572,14 @@ private fun AppHeader(state: SerialScreenState, modifier: Modifier = Modifier) {
         Text("EDT", color = Lime, fontWeight = FontWeight.Black, fontSize = 12.sp, letterSpacing = (-.4).sp)
         Text("SERIAL CONSOLE", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 10.sp, letterSpacing = .5.sp, modifier = Modifier.weight(1f))
         Text(if (state.mode == "TCP Bridge") "TCP" else "USB OTG", color = Muted, fontSize = 8.sp, fontWeight = FontWeight.Medium, letterSpacing = .4.sp)
+    }
+}
+
+@Composable
+private fun StatsRow(label: String, value: String) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = Muted, fontSize = 11.sp)
+        Text(value, color = TextMain, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium)
     }
 }
 @Composable
@@ -701,7 +733,7 @@ private fun AppNavigation(selected: SerialPage, onSelect: (SerialPage) -> Unit) 
     }
 }
 @Composable
-private fun MonitorHeader(state: SerialScreenState, actions: SerialScreenActions, onClear: () -> Unit, onFilter: () -> Unit, onExport: () -> Unit, modifier: Modifier = Modifier) {
+private fun MonitorHeader(state: SerialScreenState, actions: SerialScreenActions, onClear: () -> Unit, onFilter: () -> Unit, onExport: () -> Unit, onStatistics: () -> Unit, modifier: Modifier = Modifier) {
     var menuExpanded by remember { mutableStateOf(false) }
     Row(modifier.fillMaxWidth().height(34.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
         StatusDot(state.connected)
@@ -716,6 +748,18 @@ private fun MonitorHeader(state: SerialScreenState, actions: SerialScreenActions
         Text(if (state.connected) "KẾT NỐI" else "NGOẠI TUYẾN", color = if (state.connected) Lime else Muted, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         Spacer(Modifier.weight(1f))
         Text("RX ${state.rxBytes} · TX ${state.txBytes} B", color = Muted, fontSize = 9.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
+        if (state.connected) {
+            Surface(
+                Modifier.height(25.dp).clickable { actions.onConnect() }.semantics { contentDescription = "Ngắt kết nối" },
+                color = Color(0xFF39272B),
+                shape = RoundedCornerShape(4.dp),
+            ) {
+                Row(Modifier.padding(horizontal = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    ToolGlyph("stop", Tx, glyphSize = 10.dp)
+                    Text("NGẮT", color = Tx, fontSize = 8.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+            }
+        }
         Box {
             IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(36.dp).semantics { contentDescription = "Thao tác log" }) {
                 ToolGlyph("more", if (state.filter.isNotBlank()) Lime else Muted, glyphSize = 17.dp)
@@ -723,6 +767,8 @@ private fun MonitorHeader(state: SerialScreenState, actions: SerialScreenActions
             DropdownMenu(menuExpanded, { menuExpanded = false }, modifier = Modifier.background(Panel, RoundedCornerShape(6.dp)).border(1.dp, Border, RoundedCornerShape(6.dp))) {
                 DropdownMenuItem(text = { Text("Lọc log") }, onClick = { menuExpanded = false; onFilter() }, leadingIcon = { ToolGlyph("search", Muted, 16.dp) })
                 DropdownMenuItem(text = { Text(if (state.plotter) "Mở log" else "Serial plotter") }, onClick = { menuExpanded = false; actions.onPlotter(!state.plotter) }, leadingIcon = { ToolGlyph("chart", Muted, 16.dp) })
+                DropdownMenuItem(text = { Text("Thống kê phiên") }, onClick = { menuExpanded = false; onStatistics() })
+                DropdownMenuItem(text = { Text(if (state.autoReconnect) "✓ Tự kết nối lại" else "Tự kết nối lại") }, onClick = { menuExpanded = false; actions.onAutoReconnect(!state.autoReconnect) })
                 DropdownMenuItem(text = { Text("Xuất / chia sẻ") }, onClick = { menuExpanded = false; onExport() }, leadingIcon = { ToolGlyph("download", Muted, 16.dp) })
                 DropdownMenuItem(text = { Text("Xóa log") }, onClick = { menuExpanded = false; onClear() }, leadingIcon = { ToolGlyph("trash", Muted, 16.dp) })
             }
@@ -766,7 +812,44 @@ private fun MonitorControls(state: SerialScreenState, actions: SerialScreenActio
 }
 
 @Composable
-private fun LogPanel(state: SerialScreenState, lines: List<SerialLogLine>, listState: androidx.compose.foundation.lazy.LazyListState, modifier: Modifier = Modifier, highlightTerm: String, onOpenConnection: () -> Unit, onJumpToEnd: () -> Unit) {
+private fun ControlLineBar(state: SerialScreenState, actions: SerialScreenActions, modifier: Modifier = Modifier) {
+    val available = state.connected && state.mode != "TCP Bridge"
+    Row(
+        modifier.fillMaxWidth().height(30.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text("SIGNAL", color = Muted, fontSize = 8.sp, fontWeight = FontWeight.Bold, letterSpacing = .5.sp)
+        ControlLineChip("RTS", state.rtsEnabled, available, actions.onRts)
+        ControlLineChip("DTR", state.dtrEnabled, available, actions.onDtr)
+        Spacer(Modifier.weight(1f))
+        Surface(
+            Modifier.height(24.dp).clickable(enabled = available) { actions.onBreak() },
+            color = Raised,
+            shape = RoundedCornerShape(4.dp),
+        ) {
+            Box(Modifier.padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+                Text("BREAK", color = if (available) Muted else Muted.copy(alpha = .45f), fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ControlLineChip(label: String, active: Boolean, available: Boolean, onToggle: (Boolean) -> Unit) {
+    Surface(
+        Modifier.height(24.dp).clickable(enabled = available) { onToggle(!active) },
+        color = if (active && available) LimeDark else Raised,
+        shape = RoundedCornerShape(4.dp),
+    ) {
+        Box(Modifier.padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+            Text(label, color = when { !available -> Muted.copy(alpha = .45f); active -> Lime; else -> Muted }, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+@Composable
+private fun LogPanel(state: SerialScreenState, lines: List<SerialLogLine>, listState: androidx.compose.foundation.lazy.LazyListState, modifier: Modifier = Modifier, highlightTerm: String, onOpenConnection: () -> Unit, onJumpToEnd: () -> Unit, onResend: (String) -> Unit) {
     Box(modifier) {
         Surface(Modifier.fillMaxSize(), color = Terminal, shape = RoundedCornerShape(0.dp)) {
             if (lines.isEmpty()) {
@@ -779,8 +862,8 @@ private fun LogPanel(state: SerialScreenState, lines: List<SerialLogLine>, listS
                     }
                 }
             } else {
-                LazyColumn(state = listState, modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    items(lines, key = { it.id }, contentType = { it.direction }) { line -> LogEntry(line, highlightTerm) }
+                LazyColumn(state = listState, modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                    items(lines, key = { it.id }, contentType = { it.direction }) { line -> LogEntry(line, highlightTerm, onResend) }
                 }
             }
         }
@@ -800,21 +883,29 @@ private fun LogPanel(state: SerialScreenState, lines: List<SerialLogLine>, listS
     }
 }
 @Composable
-private fun LogEntry(line: SerialLogLine, highlightTerm: String) {
+private fun LogEntry(line: SerialLogLine, highlightTerm: String, onResend: (String) -> Unit) {
     val directionColor = when (line.direction) { "RX" -> Rx; "TX" -> Tx; else -> SystemLog }
-    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.Top) {
-        Text(line.time, Modifier.width(64.dp).padding(top = 2.dp), color = Muted.copy(alpha = .82f), fontSize = 10.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
-        Text(line.direction, Modifier.width(28.dp).padding(top = 2.dp), color = directionColor, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
-        Text(
-            highlightedText(line.message, highlightTerm),
-            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-            color = TextMain,
-            fontSize = 11.sp,
-            fontFamily = FontFamily.Monospace,
-            lineHeight = 14.sp,
-            maxLines = 1,
-            softWrap = false,
-        )
+    var menuExpanded by remember { mutableStateOf(false) }
+    val clipboard = LocalClipboardManager.current
+    Box {
+        Row(Modifier.fillMaxWidth().combinedClickable(onClick = { menuExpanded = true }, onLongClick = { menuExpanded = true }), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.Top) {
+            Text(line.time, Modifier.width(60.dp), color = Muted.copy(alpha = .82f), fontSize = 8.sp, lineHeight = 9.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
+            Text(line.direction, Modifier.width(25.dp), color = directionColor, fontSize = 8.sp, lineHeight = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+            Text(
+                highlightedText(line.message, highlightTerm),
+                Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                color = TextMain,
+                fontSize = 9.sp,
+                fontFamily = FontFamily.Monospace,
+                lineHeight = 10.sp,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }, modifier = Modifier.background(Panel, RoundedCornerShape(6.dp)).border(1.dp, Border, RoundedCornerShape(6.dp))) {
+            DropdownMenuItem(text = { Text("Sao chép dòng") }, onClick = { clipboard.setText(AnnotatedString(line.message)); menuExpanded = false })
+            if (line.direction == "TX") DropdownMenuItem(text = { Text("Gửi lại") }, onClick = { onResend(line.resendCommand ?: line.message); menuExpanded = false })
+        }
     }
 }
 
@@ -1120,7 +1211,8 @@ private fun SerialScreenPreview() {
             onMode = {}, onDevice = {}, onBaud = {}, onFrame = {}, onHost = {}, onPort = {},
             onConnect = {}, onScan = {}, onHex = {}, onEnding = {}, onLineBreakDelay = {}, onSend = {},
             onStartPeriodicSend = { _, _, _ -> }, onStopPeriodicSend = {}, onHistorySend = {}, onHistoryClear = {}, onClear = {},
-            onExport = { _, _ -> }, onFilter = {}, onDirectionFilter = {}, onFollowLogs = {}, onMonitorPause = {}, onMacroSend = { _, _ -> },
+            onExport = { _, _ -> }, onFilter = {}, onDirectionFilter = {}, onFollowLogs = {}, onMonitorPause = {}, onAutoReconnect = {}, onMacroSend = { _, _ -> },
+            onRts = {}, onDtr = {}, onBreak = {},
             onMacroSave = { _, _, _, _ -> }, onMacroParametersSave = { _, _ -> }, onMacroDelete = {}, onMacroStop = {},
             onMacroProfile = {}, onMacroProfileAdd = {}, onQuickCommandsVisible = {}, onPlotter = {},
         ),

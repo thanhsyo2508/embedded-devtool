@@ -47,6 +47,21 @@ class UsbSerialTransport(private val port: UsbSerialPort) : SerialTransport {
         withContext(Dispatchers.IO) { port.write(bytes, 2500) }
     }
 
+    override suspend fun setRts(enabled: Boolean) = withContext(Dispatchers.IO) {
+        check(connected) { "Serial transport is disconnected" }
+        port.setRTS(enabled)
+    }
+
+    override suspend fun setDtr(enabled: Boolean) = withContext(Dispatchers.IO) {
+        check(connected) { "Serial transport is disconnected" }
+        port.setDTR(enabled)
+    }
+
+    override suspend fun setBreak(enabled: Boolean) = withContext(Dispatchers.IO) {
+        check(connected) { "Serial transport is disconnected" }
+        port.setBreak(enabled)
+    }
+
     override suspend fun disconnect() {
         connected = false
         ioManager?.stop()

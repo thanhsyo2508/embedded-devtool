@@ -17,5 +17,8 @@ interface SerialTransport {
     val isConnected: Boolean
     suspend fun connect(config: SerialConfig)
     suspend fun write(bytes: ByteArray)
+    suspend fun setRts(enabled: Boolean) { error("RTS control is not supported by this transport") }
+    suspend fun setDtr(enabled: Boolean) { error("DTR control is not supported by this transport") }
+    suspend fun setBreak(enabled: Boolean) { error("Break control is not supported by this transport") }
     suspend fun disconnect()
 }
